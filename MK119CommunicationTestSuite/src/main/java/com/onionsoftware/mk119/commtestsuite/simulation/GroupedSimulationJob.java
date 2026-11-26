@@ -153,7 +153,9 @@ public class GroupedSimulationJob implements Runnable {
             }
         }
 
-        if (!executedIds.isEmpty()) {
+        // 실행 기록은 주기마다 나와 양이 많다. DEBUG 로 simulation.log 에만 쓴다(logback-spring.xml 의 simulation.exec)
+        org.slf4j.Logger execLog = LoggerFactory.getLogger("simulation.exec");
+        if (!executedIds.isEmpty() && execLog.isDebugEnabled()) {
             String logMsg;
             if (executedIds.size() > 10) {
                 String joined = executedIds.subList(0, 10).stream()
@@ -166,7 +168,7 @@ public class GroupedSimulationJob implements Runnable {
                         .map(String::valueOf)
                         .collect(java.util.stream.Collectors.joining(", "));
             }
-            LoggerFactory.getLogger("simulation").info("Simulation executed : {}", logMsg);
+            execLog.debug("Simulation executed : {}", logMsg);
         }
     }
 

@@ -91,6 +91,14 @@
 		<appender-ref ref="CONSOLE" />
 		<appender-ref ref="WEB_REALTIME" />
 	</logger>
+	<!--
+		시뮬레이션 실행 기록("Simulation executed : ...")은 주기마다 나와 콘솔을 덮는다.
+		DEBUG 로 simulation.log 에만 쓴다. 파일에도 남기지 않으려면 level 을 INFO 로 바꾼다.
+	-->
+	<logger name="simulation.exec" additivity="false">
+		<level value="DEBUG" />
+		<appender-ref ref="SIMULATION" />
+	</logger>
 	<root>
 		<level value="INFO" />
 		<appender-ref ref="CONSOLE" />
