@@ -2,9 +2,6 @@ package com.onionsoftware.mk119.commtestsuite.io.netty.tool;
 
 
 import org.slf4j.LoggerFactory;
-import javax.script.ScriptEngine;
-import javax.script.ScriptEngineManager;
-import javax.script.ScriptException;
 import javax.xml.bind.DatatypeConverter;
 
 import com.google.gson.Gson;
@@ -363,13 +360,6 @@ public class ByteBufUtils {
             }
         }
         return ret;
-    }
-
-    static ScriptEngine engine;
-
-    static {
-        ScriptEngineManager manager = new ScriptEngineManager();
-        engine = manager.getEngineByName("js");
     }
 
     public static void writeData(ByteBuf out, DataType type, Double value) throws InvocationTargetException, IllegalAccessException, NoSuchMethodException {
