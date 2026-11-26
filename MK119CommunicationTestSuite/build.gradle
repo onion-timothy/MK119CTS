@@ -7,15 +7,18 @@ plugins {
 group = 'com.onionsoftware.mk119.commtestsuite'
 version = '2.1.0'
 
-// 운영 런타임이 Java 8 이므로 toolchain 을 8 로 고정한다.
-// 고정하지 않으면 gradle 을 띄운 JVM 이 그대로 쓰여, 같은 코드가 Java 8 과 17 에서
-// 다르게 동작했다(예: etherip 의 CIPData.toString() 이 Java 9+ 의 ByteBuffer.clear()
-// 시그니처를 요구해 Java 8 에서만 NoSuchMethodError). 컴파일·bootRun·테스트가 모두 8 을 쓴다.
+// 운영 런타임은 Java 17 이다. OPC UA 에 쓸 Milo 1.x 가 17 이상이다 — docs/JDK17_NETTY_UPGRADE_PLAN.md
+// toolchain 을 고정하지 않으면 gradle 을 띄운 JVM 이 그대로 쓰여, 같은 코드가 JVM 마다 다르게 동작한다
+// (예: etherip 의 CIPData.toString() 이 Java 9+ 의 ByteBuffer.clear() 시그니처를 요구해 Java 8 에서만
+// NoSuchMethodError). 컴파일·bootRun·테스트가 모두 17 을 쓴다.
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(8)
+        languageVersion = JavaLanguageVersion.of(17)
     }
 }
+
+// Boot 2.7 이 고르는 mssql-jdbc 는 jre8 판이다. 런타임에 맞춰 jre17 판을 쓴다
+ext['mssql-jdbc.version'] = '10.2.3.jre17'
 
 repositories {
     mavenCentral()
@@ -93,8 +96,8 @@ tasks.register('dbTest', Test) {
  * launch.json 의 "Attach (MK119)" 로 붙였다 뗐다 할 수 있다 — 앱을 죽이지 않아도 된다.
  * 기본 launch 설정(VS Code 가 JVM 을 띄우는 방식)은 그대로 두었으므로 둘 다 쓸 수 있다.
  *
- * 주소를 'host:port' 가 아니라 포트만 적는다 — JDK 8 의 jdwp 는 '*:5005' 형식을 모른다
- * (그 문법은 JDK 9+). 포트만 주면 모든 인터페이스에서 듣는다.
+ * 주소는 포트만 적는다. JDK 9 부터 포트만 주면 localhost 에서만 듣는다.
+ * VS Code 는 localhost 로 붙으므로 이것으로 충분하다. 다른 PC 에서 붙어야 하면 '*:5005' 로 적는다.
  */
 bootRun {
     if (project.hasProperty('debugPort')) {
