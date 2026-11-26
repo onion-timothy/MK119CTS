@@ -6,6 +6,7 @@ import com.onionsoftware.mk119.commtestsuite.io.netty.IOServer;
 import com.onionsoftware.mk119.commtestsuite.io.netty.IOServerInstances;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.context.event.EventListener;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -70,7 +71,10 @@ public class ServerDataSessionRegistry {
     /** 디바이스별 일련번호. 스냅샷과 이벤트 묶음이 같이 올리므로 세션이 여럿이어도 한 줄로 이어진다. */
     private final Map<Integer, AtomicLong> seqByDevice = new ConcurrentHashMap<>();
 
+    // IOServerInstances → ServerDataBridge → ServerDataSessionRegistry → IOServerInstances 로 도는 순환을 @Lazy 로 끊는다.
+    // 마지막 편집 세션이 끝날 때 lock 을 풀 때만 쓴다(clearDeviceLocks)
     @Autowired
+    @Lazy
     private IOServerInstances ioServerInstances;
 
     @Autowired
