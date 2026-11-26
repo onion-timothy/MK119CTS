@@ -19,6 +19,8 @@ java {
 
 // Boot 2.7 이 고르는 mssql-jdbc 는 jre8 판이다. 런타임에 맞춰 jre17 판을 쓴다
 ext['mssql-jdbc.version'] = '10.2.3.jre17'
+// Boot 2.7.18 BOM 의 Netty 는 4.1.101 이다. 4.2 는 Milo 1.x 와 classpath 에 공존할 수 없어 4.1 줄에 머문다
+ext['netty.version'] = '4.1.141.Final'
 
 repositories {
     mavenCentral()
@@ -38,7 +40,9 @@ dependencies {
     runtimeOnly 'com.microsoft.sqlserver:mssql-jdbc'
     runtimeOnly 'org.mariadb.jdbc:mariadb-java-client:2.1.2'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
-    implementation group: 'io.netty', name: 'netty-all', version: '4.1.63.Final'
+    // netty-all 은 4.1.69 부터 모듈을 묶기만 한 빈 jar 다. 쓰는 모듈만 적는다.
+    // ByteToMessageDecoder 가 codec 에 있고 buffer·transport·common 이 따라온다
+    implementation 'io.netty:netty-codec'
     implementation group: 'com.google.code.gson', name: 'gson', version: '2.9.1'
     implementation group: 'org.apache.commons', name: 'commons-lang3', version: '3.7'
     implementation group: 'jakarta.xml.bind', name: 'jakarta.xml.bind-api', version: '2.3.3'
@@ -102,5 +106,10 @@ tasks.register('dbTest', Test) {
 bootRun {
     if (project.hasProperty('debugPort')) {
         jvmArgs = ["-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=${project.debugPort}"]
+    }
+    // ByteBuf 누수 검사 수준. 'CTS_NETTY_LEAK=paranoid tools/app.sh restart' 처럼 켠다(simple·advanced·paranoid)
+    def leak = System.getenv('CTS_NETTY_LEAK')
+    if (leak) {
+        systemProperty 'io.netty.leakDetection.level', leak
     }
 }
