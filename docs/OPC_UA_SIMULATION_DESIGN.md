@@ -1,6 +1,7 @@
 # OPC UA 시뮬레이션 — 사전 조사와 설계
 
-> 상태: **설계안 (2026-11-25, 2026-11-26 Milo 1.1.8 기준으로 개정·게이트웨이 하위 장비 노드 추가)**. 구현 전이다. §13 의 정할 것을 확인한 뒤 §14 의 0단계(스파이크)부터 한다.
+> 상태: **설계안 (2026-11-25, 2026-11-26 Milo 1.1.8 기준으로 개정·게이트웨이 하위 장비 노드 추가·§13 결정 반영)**. 구현 전이다.
+> §13 은 10번(`advertisedHost`, 1단계에는 두지 않는 쪽으로 권장)을 빼고 정했다(2026-11-26, 8·13번은 2026-11-30 수정. 8번의 저장은 에러 스키마 개편으로). 1단계 구현은 계획을 따로 보이고 승인받은 뒤 시작한다.
 >
 > 개정 배경: 운영 런타임이 Java 17·Spring Boot 2.7.18·Netty 4.1.141 로 바뀌었다(3.0.0, `docs/JDK17_NETTY_UPGRADE_PLAN.md`).
 > 그래서 Java 8 용 Milo 0.6.16 대신 1.1.8 을 쓴다. 1.1.8 의 동작 일부는 CTS 와 같은 classpath 에서 스파이크로 확인했다(§2.5, 결과는 `logs/upgrade/6-opcua-doc/`).
@@ -21,11 +22,15 @@
   그래서 `ServerData`·잠금·시뮬레이션·Test Plan·대시보드·ServerData 화면이 거의 그대로 동작한다(§3).
 - 1단계의 노드는 **Simulation 하나 = Variable 노드 하나**다. EtherNet/IP 의 "태그 = 시뮬레이션, 태그 하나는 타입 하나" 규칙을 그대로 쓴다(§4).
 - target 은 OPC UA 표준 NodeId 문자열이다(`ns=2;s=Boiler1.Temperature`, `ns=2;i=1001`).
-- **OPC UA 장비는 게이트웨이도 된다.** 설정 `members` 에 다른 장비를 넣으면, 그 장비들의 Simulation target 마다 노드가 자동으로 생긴다
+- **OPC UA 장비는 게이트웨이도 된다.** 새 테이블 `opcua_gateway_members` 에 하위 장비를 넣으면, 그 장비들의 Simulation target 마다 노드가 자동으로 생긴다
   (`ns=2;s=Modbus-1.3_100`). 값은 하위 장비의 `ServerData` 에서 바로 꺼낸다. Kepware 같은 게이트웨이와 같은 모양이고,
   MK119 가 같은 값을 장비 프로토콜과 OPC UA 두 길로 읽어 비교할 수 있다(§4.5, §6.5).
+- MK119 클라이언트가 무엇을 쓸지 모르므로 **표준 데이터 접근 서비스는 가능한 한 다 받는다**: Browse·Read·Write·Subscription 에
+  TranslateBrowsePaths·RegisterNodes·HistoryRead(raw)까지(§2.7).
 - Read·Subscribe 는 Milo 가 노드 값을 읽을 때 `ServerData` 에서 꺼내 간다. 값 저장소는 `ServerData` 하나뿐이다(§6).
 - 클라이언트 Write 는 `PROTOCOL_WRITE` 로 들어와 기존 잠금 우선순위와 `applyStopOnControl` 을 그대로 탄다.
+- **노드마다 읽기 전용이 있다.** 자기 노드는 Simulation 의 Read only 칸, 하위 장비 노드는 그 장비 프로토콜로 쓸 수 있는가(Modbus FC2·FC4 영역은 읽기 전용)로 정한다.
+  읽기 전용 노드 쓰기는 `Bad_NotWritable`, 잠금에 막힌 쓰기는 Good + 로그로 갈린다(§6.6).
 - System Error 4종은 응답 바이트가 아니라 **서비스 응답**에 건다. Milo 1.x 가 열어 둔 전송 계층(`OpcServerTransportFactory`)을 감싸서 건다(§7).
 - 1단계 보안은 `None` + Anonymous 만 둔다. 서명·암호화·사용자 인증은 3단계다(§11).
 - OPC UA 다운 장애(노드 StatusCode Bad/Uncertain, 멈춘 SourceTimestamp)는 2단계에서 새 ErrorMode 로 넣는다(§7.3).
@@ -113,7 +118,7 @@ OPC UA 도 노드 하나가 DataType 하나다. 이 규칙들을 `p == ETHERNET_
 | Subscription | 클라이언트가 MonitoredItem 을 만든다. 서버는 samplingInterval 마다 값을 보고, 바뀌었으면 publishingInterval 마다 Publish 응답으로 보낸다. 바뀐 것이 없으면 keep-alive | Milo 가 처리. 값만 `ServerData` 에서 준다 |
 | DataChangeFilter | trigger 기본값은 StatusValue. deadband 는 None/Absolute/Percent(Percent 는 EURange 가 있는 AnalogItem 만) | Milo 가 처리. 1단계 노드에 EURange 가 없으니 Percent 는 안 걸린다 |
 | Write | 클라이언트가 Variant 를 보낸다. 타입이 노드 DataType 과 다르면 `Bad_TypeMismatch` | `PROTOCOL_WRITE` |
-| AccessLevel | CurrentRead / CurrentWrite 비트. Milo 기본은 CurrentRead 뿐 | 1단계는 모두 읽기·쓰기(§13-6) |
+| AccessLevel | CurrentRead / CurrentWrite / HistoryRead 비트. Milo 기본은 CurrentRead 뿐. CurrentWrite 가 없으면 Milo 가 Write 를 `Bad_NotWritable` 로 거절한다 | 노드마다 정한다(§6.6) |
 | NodeSet2 XML | Part 6 Annex F 의 UANodeSet 스키마. 주소 공간을 주고받는 표준 형식 | 4단계 후보(§14) |
 
 이 설계에 나오는 StatusCode(출처: OPC Foundation `UA-Nodeset/Schema/StatusCode.csv`):
@@ -123,6 +128,7 @@ OPC UA 도 노드 하나가 DataType 하나다. 이 규칙들을 `p == ETHERNET_
 | Bad_CommunicationError | 0x80050000 | Bad_NodeIdUnknown | 0x80340000 |
 | Bad_DeviceFailure | 0x808B0000 | Bad_NotWritable | 0x803B0000 |
 | Bad_SensorFailure | 0x808C0000 | Bad_UserAccessDenied | 0x801F0000 |
+| Bad_ConfigurationError | 0x80890000 | | |
 | Bad_OutOfService | 0x808D0000 | Bad_TooManySessions | 0x80560000 |
 | Bad_NoCommunication | 0x80310000 | Bad_Timeout | 0x800A0000 |
 | Bad_WaitingForInitialData | 0x80320000 | Bad_TypeMismatch | 0x80740000 |
@@ -212,6 +218,9 @@ OPC UA 도 노드 하나가 DataType 하나다. 이 규칙들을 `p == ETHERNET_
 | 샘플링으로 읽을 때도 filter 의 `ctx.getSession()` 이 차 있다(스파이크: 세션 없는 읽기 0회) | 세션 유무로 "클라이언트 Read" 와 "샘플링" 을 가를 수 없다. 가를 일도 없다 |
 | 노드의 `getFilterChain().addLast(AttributeFilter)`. `setAttribute` 를 재정의하면 Write 를 받는다 | Write 경로(§6.3) |
 | Write 의 Variant 타입이 노드 DataType 과 다르면 Milo 가 filter 앞에서 `Bad_TypeMismatch` 로 돌려보낸다(스파이크: Double 노드에 Int32 → `0x80740000`, filter 호출 없음) | CTS 가 타입 비교를 따로 짜지 않는다(§6.3) |
+| Value Write 는 `AttributeWriter.writeAttribute` 가 노드의 AccessLevel(또는 AccessLevelEx)에 CurrentWrite 가 없으면 `Bad_NotWritable` 로 돌려보낸다. 타입 비교와 같은 자리, filter 앞이다(소스) | 읽기 전용은 AccessLevel 만 맞게 두면 된다. CTS 가 거절 코드를 짜지 않는다(§6.6) |
+| `AddressSpace.historyRead` 의 기본 구현은 모든 노드에 `Bad_HistoryOperationUnsupported`. namespace 가 재정의할 수 있다(소스) | HistoryRead 는 `CtsNamespace` 가 재정의한다(§6.7) |
+| Percent deadband 는 `MonitoredDataItem` 이 노드의 EURange 를 쓴다. EURange 가 없으면 걸 수 없다(소스) | 1단계는 표준 응답 그대로(§2.7) |
 | 세션 한도 기본값 `OpcUaServerConfigLimits.getMaxSessions() = 100` | 설정 칸 `maxSessions` 로 바꾼다 |
 | 인증서는 `DefaultCertificateManager`·`FileBasedTrustListManager`·`DefaultServerCertificateValidator`·`FileBasedCertificateQuarantine` 로 꾸민다. 클라이언트 인증서 자동 수락은 없다 | 3단계(§11) |
 
@@ -223,6 +232,36 @@ OPC UA 도 노드 하나가 DataType 하나다. 이 규칙들을 `p == ETHERNET_
 | Prosys OPC UA Browser (무료) | 같은 용도. 두 번째 구현으로 교차 확인 |
 | Milo `milo-sdk-client` 1.1.8 | JUnit 통합 시험(`testImplementation`). 스파이크도 이것으로 했다 |
 | testkit 최소 클라이언트 | §12.3. 표준 라이브러리 규칙 때문에 직접 짠다 |
+
+### 2.7 표준 서비스 지원 범위
+
+MK119 의 OPC UA 클라이언트가 Read 폴링을 하는지, 구독을 하는지, Browse 를 하는지 아직 모른다(§13-2).
+그래서 **데이터를 주고받는 표준 서비스는 가능한 한 다 받는다**(§13-2 결정). OPC UA Part 4 의 서비스 묶음별로 정리한다.
+"Milo" 는 Milo 가 이미 하는 것이고 CTS 는 노드만 맞게 만들면 된다. "CTS" 는 CTS 가 짜야 하는 것이다.
+
+| 서비스 묶음 | 서비스 | 누가 | CTS 에서 |
+|---|---|---|---|
+| Discovery | GetEndpoints, FindServers | Milo | §3.3 |
+| SecureChannel·Session | Open/CloseSecureChannel, Create/Activate/CloseSession, Cancel | Milo | 세션 한도는 `maxSessions`(§8) |
+| View | Browse, BrowseNext, TranslateBrowsePathsToNodeIds, RegisterNodes, UnregisterNodes | Milo | 노드 트리(§4.4·§4.5)와 BrowseName 을 맞게 만든다. RegisterNodes 는 받은 NodeId 를 그대로 돌려준다(표준이 허용) |
+| Attribute — Read | Value 와 그 밖의 속성 전부(DataType, ValueRank=Scalar, AccessLevel, UserAccessLevel, MinimumSamplingInterval, Historizing, DisplayName, Description …) | Milo + CTS filter | Value 는 §6.2. Description 은 Simulation 이름(하위 장비 노드는 `<장비 이름> / <Simulation 이름>`) |
+| Attribute — Write | Value | CTS filter | §6.3·§6.6. 그 밖의 속성 Write 는 WriteMask 가 0 이라 Milo 가 `Bad_NotWritable` |
+| Attribute — Write 의 덤 | IndexRange, DataValue 안의 StatusCode·SourceTimestamp | CTS filter | 스칼라 노드라 IndexRange 는 `Bad_IndexRangeInvalid`. StatusCode·타임스탬프를 같이 쓰면 `Bad_WriteNotSupported`(표준이 허용하는 응답) |
+| Attribute — HistoryRead | ReadRawModifiedDetails(raw) | **CTS** | 노드마다 메모리 링 버퍼(§6.7). Processed·AtTime·Event·Modified 는 `Bad_HistoryOperationUnsupported` |
+| Attribute — HistoryUpdate | — | — | 받지 않는다(`Bad_HistoryOperationUnsupported`). 시험 장비의 이력을 클라이언트가 고칠 일이 없다 |
+| Subscription | Create/Modify/DeleteSubscriptions, SetPublishingMode, Publish, Republish, TransferSubscriptions | Milo | 그대로 |
+| MonitoredItem | Create/Modify/DeleteMonitoredItems, SetMonitoringMode, SetTriggering. DataChangeFilter trigger 3종·Absolute deadband·queueSize·discardOldest | Milo | 샘플링은 §6.2 |
+| MonitoredItem — Percent deadband | | Milo | EURange 가 있는 AnalogItemType 노드에만 걸린다. 1단계 노드는 BaseDataVariableType 이라 표준대로 `Bad_FilterNotAllowed`. EURange 는 노드 모델(4단계)에서 |
+| Server 객체(ns=0) | ServerStatus(State·CurrentTime·StartTime), ServerCapabilities, NamespaceArray, ServerDiagnostics | Milo | 그대로. 클라이언트가 ServerStatus 로 살아 있는지 보는 경우가 많다 |
+
+받지 않는 것과 까닭:
+
+| 서비스 | 응답 | 까닭 |
+|---|---|---|
+| NodeManagement(AddNodes·DeleteNodes·AddReferences·DeleteReferences) | `Bad_ServiceUnsupported` | 주소 공간은 CTS 의 Simulation 이 정한다. 클라이언트가 바꾸지 않는다 |
+| Query(QueryFirst/Next) | `Bad_ServiceUnsupported` | 현장 서버도 거의 내지 않는다 |
+| Method Call | `Bad_MethodInvalid` 등 | 데이터 주고받기가 아니다. 노드 모델(4단계) 뒤 |
+| Event·Alarms & Conditions | Event 필터 구독은 Milo 가 받지만 이벤트가 없다 | 데이터 주고받기가 아니다(§16) |
 
 ---
 
@@ -289,7 +328,7 @@ OpcUaRuntime (@Component, 하나)
   | `0.0.0.0` | `172.16.1.207` | `opc.tcp://0.0.0.0:…` — 쓸 수 없다 |
 
 - host 가 특정 IP 면 그 IP 에만 바인드한다. 127.0.0.1 로는 붙지 못한다(다른 프로토콜과 같다).
-- NAT·Docker 뒤에서 광고 주소가 달라야 할 때만 설정 칸 `advertisedHost` 를 더한다(§13-10). 같은 망이면 필요 없다.
+- NAT·Docker 뒤에서 광고 주소가 달라야 할 때만 설정 칸 `advertisedHost` 를 더한다(§3.5, §13-10). 같은 망이면 필요 없다.
 
 ### 3.4 패킷 로그
 
@@ -302,6 +341,32 @@ OPC UA 청크는 길고, 3단계에서 암호화되면 덤프가 쓸모없다.
 26-11-25 10:15:05 INFO  : RX WriteRequest from 10.0.0.5:51234 — ns=2;s=Valve1.Cmd = Int32 1
 26-11-25 10:15:05 INFO  : TX WriteResponse — Good
 ```
+
+### 3.5 광고 주소 `advertisedHost` 가 필요한 경우 (§13-10)
+
+OPC UA 클라이언트는 두 번에 걸쳐 붙는다.
+
+```text
+1. 클라이언트가 아는 주소(discovery URL)로 GetEndpoints   opc.tcp://192.168.0.10:4840
+   → 서버가 엔드포인트 목록을 준다. 각 항목에 endpointUrl 이 들어 있다. 이 URL 은 서버가 아는 자기 hostname 으로 만든다
+2. 클라이언트가 목록에서 하나를 골라 그 endpointUrl 로 다시 붙는다(OpenSecureChannel·CreateSession)
+```
+
+많은 클라이언트가 2에서 처음 주소가 아니라 **서버가 알려 준 endpointUrl** 로 붙는다. 서버가 아는 자기 주소에 클라이언트가 닿을 수 있으면 문제가 없다.
+닿을 수 없으면 1은 되는데 2에서 접속이 안 되는 이상한 장애가 난다. `advertisedHost` 는 endpointUrl 에 넣을 host 를 사람이 정하는 칸이다.
+
+닿을 수 없는 경우:
+
+| 경우 | 서버가 아는 자기 주소 | 클라이언트가 붙은 주소 | 결과 |
+|---|---|---|---|
+| CTS 가 Docker 컨테이너 안(`-p 4840:4840`) | 컨테이너 IP 172.17.0.2 | 호스트 PC IP 192.168.0.10 | Milo 가 맞는 hostname 을 못 찾아 목록 전부(172.17.0.2 …)를 준다 → MK119 는 172.17.0.2 에 닿지 못한다 |
+| NAT·포트 포워딩 뒤 | 사설 IP 10.0.0.5 | 공유기 바깥 주소 203.0.113.7 | 같다 |
+| 기계 이름을 DNS 가 모름 | `DESKTOP-ABC`(IP 목록에도 클라이언트가 쓴 주소가 없을 때) | 다른 망의 주소 | 기계 이름을 풀지 못한다 |
+
+- 같은 망에서 CTS 를 PC 에 바로 띄우는 지금의 운영 방식(매뉴얼)에서는 필요 없다. 클라이언트가 붙은 IP 가 서버의 인터페이스 IP 라 Milo 가 그 IP 의 엔드포인트만 돌려준다(§3.3 표).
+- 이 칸이 있어도 **포트는 바꿀 수 없다**(Milo 는 광고 포트 = 바인드 포트, §2.5). Docker·NAT 에서 바깥 포트와 안쪽 포트가 같아야 한다.
+- 일부 클라이언트는 "endpointUrl 의 host 를 처음 주소로 바꿔 붙기" 옵션이 있다. MK119 가 그렇게 하면 이 칸 없이도 된다(§13-2 확인 때 함께 본다).
+- 칸 하나와 엔드포인트 hostname 목록을 바꾸는 일이라 나중에 더해도 다른 설계에 걸리는 것이 없다.
 
 ---
 
@@ -364,21 +429,22 @@ Objects
 OPC UA 장비가 두 모양을 다 흉내 내도록, 자기 노드(§4.1) 말고도 **하위 장비의 노드**를 가질 수 있게 한다.
 
 ```text
-OPC UA 장비 "GW-1" (포트 4840), 설정 members = [Modbus-1, BACnet-3]
+OPC UA 장비 "GW-1" (포트 4840), 하위 장비 = [Modbus-1, BACnet-3]   (opcua_gateway_members, §8.2)
 
 Objects
 └─ GW-1                                   (Folder)
    ├─ Boiler1 …                           ← GW-1 자신의 Simulation 노드(§4.1·§4.4) — ns=2;s=Boiler1.Temperature
    ├─ Modbus-1                            (Folder)  ← 하위 장비
-   │  ├─ 3_100      (UInt16)              ns=2;s=Modbus-1.3_100
-   │  └─ 3_200      (Float)               ns=2;s=Modbus-1.3_200   ← FP32, 레지스터 둘
+   │  ├─ 3_100      (UInt16, 읽기·쓰기)    ns=2;s=Modbus-1.3_100
+   │  ├─ 3_200      (Float, 읽기·쓰기)     ns=2;s=Modbus-1.3_200   ← FP32, 레지스터 둘
+   │  └─ 4_10       (Int16, 읽기 전용)     ns=2;s=Modbus-1.4_10    ← Input Register(FC4)
    └─ BACnet-3                            (Folder)
       └─ analog_value_1 (Float)           ns=2;s=BACnet-3.analog_value_1
 ```
 
 | 항목 | 규칙 |
 |---|---|
-| 하위 장비 | 게이트웨이 장비 설정 `members`(장비 id 목록, §8). 한 장비를 여러 게이트웨이에 넣을 수 있다 |
+| 하위 장비 | 테이블 `opcua_gateway_members`(게이트웨이 id, 하위 장비 id, §8.2). 한 장비를 여러 게이트웨이에 넣을 수 있다 |
 | 넣을 수 없는 장비 | 자기 자신, 다른 OPC_UA 장비(순환·중첩 방지), DB 장비(`ServerData` 가 없다) |
 | 노드 | 하위 장비의 Simulation target 하나에 노드 하나. enabled 여부와 상관없이 등록된 Simulation 모두 — 장비의 주소는 시뮬레이션이 꺼져도 있다 |
 | 같은 target 에 Simulation 이 여럿 | 노드는 하나. 타입은 id 가 가장 작은 Simulation 의 첫 정책 `data_type` |
@@ -386,9 +452,10 @@ Objects
 | Browse | 게이트웨이 폴더 아래 하위 장비 이름의 폴더, 그 아래 target 노드. target 안의 `.`(SNMP OID 등)로는 더 나누지 않는다 |
 | BrowseName·DisplayName | target 그대로(`3_100`, `.1.3.6.1.4.1.9999.1`) |
 | 타입 | §5.1 |
+| 읽기·쓰기 | 하위 장비 프로토콜로 그 target 을 쓸 수 있으면 읽기·쓰기, 아니면 읽기 전용(§6.6) |
 | 이름 충돌 | 게이트웨이 자신의 target 이 `<하위 장비 이름>.` 으로 시작하면 하위 노드와 겹친다. 검사에서 막는다(§10.4) |
 | 장비 이름을 바꾸면 | 그 장비 노드의 NodeId 가 바뀐다. Kepware 도 같다. 게이트웨이 주소 공간을 다시 만든다 |
-| 하위 장비를 지우면 | 그 장비를 품은 게이트웨이의 `members` 에서 빠지고 노드도 없어진다 |
+| 하위 장비를 지우면 | 게이트웨이의 행은 **남는다.** 게이트웨이가 떠 있는 동안 그 장비의 노드도 남아 `Bad_ConfigurationError` 를 낸다(라우팅 대상이 없는 게이트웨이, §8.2) |
 
 하위 장비는 자기 프로토콜로도 그대로 동작한다. 같은 Modbus 장비를 MK119 가 Modbus 로 직접 폴링하면서 동시에 GW-1 의 OPC UA 로도 읽을 수 있다.
 
@@ -442,9 +509,9 @@ GENERIC·RCU RS 는 프로토콜 정의의 targetInfo 가 정한 타입을 쓰�
 
 - `OpcUaData extends ServerData` 가 `Map<String, Double> values`(정규화 NodeId → 값)와 노드별 마지막 쓰기 시각을 든다.
 - `OpcUaData.indexSimulations` 를 재정의한다. 부모 색인을 만든 뒤, 바뀐 노드 집합을 `CtsNamespace` 에 알린다.
-  - 새 target → Variable 노드 추가(AccessLevel READ_WRITE). 타입은 §5 표.
+  - 새 target → Variable 노드 추가. 타입은 §5 표, AccessLevel 은 §6.6, 이력이 켜져 있으면 HistoryRead 비트와 Historizing=true(§6.7).
   - 없어진 target → 노드 삭제. 그 노드를 모니터링하던 클라이언트는 `Bad_NodeIdUnknown` 을 받는다.
-  - 타입이 바뀐 target → 지우고 다시 만든다.
+  - 타입이나 Read only 가 바뀐 target → 지우고 다시 만든다.
 - 장비 기동 직후 첫 색인도 같은 길로 만든다. 노드를 만드는 곳이 한 곳뿐이다.
 - Milo 서버가 아직 기동 중이면 `CtsNamespace` 가 마지막 집합을 들고 있다가 기동 뒤에 만든다.
 
@@ -466,10 +533,12 @@ GENERIC·RCU RS 는 프로토콜 정의의 targetInfo 가 정한 타입을 쓰�
 
 ```text
 WriteRequest(ns=2;s=Valve1.Cmd, Variant(Int32 1))
-  → Milo: 노드 DataType 과 Variant 타입 비교 — 다르면 Bad_TypeMismatch (filter 까지 오지 않는다)
+  → Milo: AccessLevel 에 CurrentWrite 가 없으면 Bad_NotWritable (읽기 전용, §6.6)
+  → Milo: 노드 DataType 과 Variant 타입 비교 — 다르면 Bad_TypeMismatch (여기까지는 filter 까지 오지 않는다)
+  → filter: IndexRange 가 있으면 Bad_IndexRangeInvalid, StatusCode·타임스탬프를 같이 쓰면 Bad_WriteNotSupported
   → filter: ServerDataValueRules 로 범위 검사 — 넘으면 Bad_OutOfRange
   → OpcUaData.setServerData(simulation, value, PROTOCOL_WRITE)
-       잠금에 막히면 false — 응답은 Good, 로그만 남긴다(다른 프로토콜과 같다, §13-7)
+       잠금에 막히면 false — 응답은 Good, 로그만 남긴다(다른 프로토콜과 같다, §6.6)
   → 썼으면 SimulationService.applyStopOnControl(simulation)
   → Good
 ```
@@ -491,15 +560,16 @@ WriteRequest(ns=2;s=Valve1.Cmd, Variant(Int32 1))
 
 ```text
 Read / 구독 샘플링 (filter.getAttribute)
+  → 하위 장비가 지워졌다(OpcUaRuntime 이 표시, §8.2)      → DataValue(Bad_ConfigurationError)
   → IOServerInstances.getServerInstance(하위 id)          ← BACnet 도 여기 있다. 매번 찾으므로 하위 장비가 재기동해도 옛 객체를 붙들지 않는다
      없음(꺼짐·기동 실패)       → DataValue(Bad_NoCommunication)
      System Error 활성          → DataValue(마지막 값, Bad_CommunicationError)   ← DISCONNECT·DISCARD·TIMEOUT·GARBAGE
      그 밖                      → ServerData.readTyped(target, dataType) → Variant(§5.1), Good
 
-Write (filter.setAttribute, 타입은 Milo 가 먼저 본다)
-  → 하위 장비가 없으면 Bad_NoCommunication
+Write (filter.setAttribute, AccessLevel 과 타입은 Milo 가 먼저 본다 — 읽기 전용 target 은 Bad_NotWritable, §6.6)
+  → 하위 장비가 지워졌으면 Bad_ConfigurationError, 꺼졌으면 Bad_NoCommunication
   → ServerDataValueRules(하위 프로토콜, target) 로 범위 검사 — 넘으면 Bad_OutOfRange
-  → 하위 ServerData.setServerData(simulation, value, PROTOCOL_WRITE)   ← 하위 장비의 잠금 규칙 그대로
+  → 하위 ServerData.setServerData(simulation, value, PROTOCOL_WRITE)   ← 하위 장비의 잠금 규칙 그대로. 막히면 Good + 로그(§6.6)
   → 썼으면 SimulationService.applyStopOnControl(하위 simulation)
 ```
 
@@ -512,9 +582,62 @@ Write (filter.setAttribute, 타입은 Milo 가 먼저 본다)
 - **주소 공간 갱신.** `OpcUaRuntime` 이 "하위 장비 id → 게이트웨이" 역색인을 든다.
   - `SimulationService.reindexDevice(하위 id)` → 그 장비를 품은 게이트웨이마다 하위 폴더를 다시 만든다.
   - 하위 장비의 이름이 바뀌거나 지워지면 같은 길로 다시 만든다.
-  - 게이트웨이 자신의 `members` 가 바뀌면 다른 설정처럼 게이트웨이 장비를 다시 띄운다.
+  - 게이트웨이의 하위 장비 목록(§8.2)이 바뀌면 다른 설정처럼 게이트웨이 장비를 다시 띄운다.
 - 게이트웨이 자신의 System Error(§7)는 서버 전체에 걸리므로 하위 노드에도 걸린다. 하위 장비의 System Error 는 하위 노드의 StatusCode 로만 보인다.
 - Test Plan·REST 쓰기에서 게이트웨이 장비의 target 은 자기 노드만이다. 하위 장비의 값은 하위 장비에 쓴다(같은 값이 게이트웨이로 보인다).
+
+### 6.6 쓰기 권한과 쓰기 결과 (§13-6·7·16)
+
+**읽기 전용은 OPC UA 클라이언트의 Write 에만 걸린다.** 사람 쪽 쓰기(편집기·REST·Test Plan, `API_WRITE`)와 시뮬레이션은 읽기 전용 노드에도 쓴다.
+Modbus 의 Input Register 를 MK119 는 못 쓰지만 시뮬레이션과 Test Plan 은 바꾸는 것과 같다.
+
+**자기 노드**는 Simulation 의 Read only 칸(§8.1)이 정한다. 기본은 읽기·쓰기다.
+
+**하위 장비 노드**는 "MK119 가 그 장비 프로토콜로 그 target 을 쓸 수 있는가" 로 정한다. 지금 CTS 핸들러가 실제로 쓰는 것을 기준으로 삼아,
+같은 값을 두 길로 읽고 쓸 때 결과가 같게 한다.
+
+| 하위 장비 프로토콜 | 읽기·쓰기 | 읽기 전용 | 근거(코드) |
+|---|---|---|---|
+| MODBUS | `1_`(Coil, FC5), `3_`(Holding Register, FC6·FC16) | `2_`(Discrete Input, FC2), `4_`(Input Register, FC4) | `ModbusHandler` |
+| XGT_PLC | 모든 target | — | `XGTHandler` 쓰기 요청이 변수 이름을 가리지 않는다 |
+| SNMP | 등록된 OID | — | `SnmpHandler.processSetRequest` |
+| BACNET | 등록된 객체 | — | `BACnetHandler` WriteProperty |
+| ETHERNET_IP | 등록된 태그 | — | `EthernetIPHandler` |
+| OPC_AGENT | — | 모든 target | 쓰기 요청이 없다 |
+| DAEYUN_RCU | RS 본문 target 중 정의가 writable 로 둔 것 | `@RCUDI_n`, `@RCUAI_n`, 정의가 writable 로 두지 않은 RS target | DO 제어는 응답만 하고 값을 쓰지 않는다(`DaeyunHandler`) |
+| GENERIC | 정의의 `TargetInfo.writable` 이 참인 target | 그 밖 | `Definition.TargetInfo` |
+
+- 판정은 프로토콜별 한 곳(`ServerDataCells` 옆의 `ProtocolWritability.isClientWritable(device, target)`)에 둔다. 게이트웨이와 장비 화면이 같은 답을 쓴다.
+- 판정이 바뀌면(프로토콜 정의 저장, Simulation 변경) 노드를 다시 만든다(§6.5 의 역색인 길).
+- 코드를 보다 확인한 것: **Modbus FC16 은 지금 응답만 하고 값을 쓰지 않는다**(`ModbusHandler` 의 `FC_16` 분기). 표에서는 FC16 을 쓰기로 쳤다.
+  FC16 이 그대로면 "Modbus 로 FC16 쓰기 → OPC UA 로 읽기" 비교가 어긋난다. OPC UA 와 별개로 따로 고칠 일이다.
+- BACnet 은 표준에서 Input 객체의 Present_Value 가 Out_Of_Service 일 때만 쓰인다. CTS BACnet 은 지금 가리지 않고 쓴다. 위 기준대로 게이트웨이도 쓰기로 둔다.
+
+**쓰기 결과는 까닭마다 다르게 낸다.** 읽기 전용과 잠금은 클라이언트가 응답만 보고 가를 수 있어야 한다(§13-7).
+
+| 상황 | 응답 StatusCode | 값 | 로그 |
+|---|---|---|---|
+| 읽기 전용 노드 | `Bad_NotWritable` | 그대로 | 서비스 로그 `TX WriteResponse — Bad_NotWritable (read-only)` |
+| 타입이 다름 | `Bad_TypeMismatch` | 그대로 | 서비스 로그 |
+| 값 범위 밖 | `Bad_OutOfRange` | 그대로 | 서비스 로그 |
+| 하위 장비 꺼짐 | `Bad_NoCommunication` | — | 서비스 로그 |
+| **잠금에 막힘** | **Good** | 그대로 | 지금의 WARN(`PROTOCOL_WRITE ignored on device … locked by …`) + 서비스 로그 `Good (ignored: locked by API_WRITE)` |
+| 씀 | Good | 바뀜 | 서비스 로그 |
+
+- 잠금을 Good 으로 두는 까닭: 다른 프로토콜도 잠금에 막힌 쓰기에 정상 응답을 낸다(Modbus FC6 은 그대로 echo).
+  잠금은 "사람이 값을 붙잡아 둔 시험 상태" 이지 장비의 성질이 아니다. 실제 장비에는 잠금이 없으므로 OPC UA 에서만 Bad 를 내면 MK119 가 엉뚱한 오류 처리를 탄다.
+- 읽기 전용은 장비의 성질이라 표준 코드로 거절한다. 그래서 두 경우가 응답 코드부터 다르다.
+
+### 6.7 이력 (HistoryRead raw)
+
+- 노드마다 메모리 링 버퍼에 (SourceTimestamp, 값, StatusCode) 를 쌓는다. 쌓는 곳은 SourceTimestamp 를 기록하는 변경 리스너(§6.5)와 같다.
+  자기 노드와 하위 장비 노드가 같은 길을 쓴다.
+- 크기는 장비 설정 `historySize`(노드당 개수, §8). 0 이면 이력을 끈다(Historizing=false, AccessLevel 에 HistoryRead 비트 없음).
+- `CtsNamespace.historyRead` 가 `ReadRawModifiedDetails`(isReadModified=false)만 받는다. startTime·endTime·numValuesPerNode·returnBounds 와
+  ContinuationPoint 를 표준대로 처리한다. 그 밖의 details 는 `Bad_HistoryOperationUnsupported`.
+- DB 에 남기지 않는다. 장비를 다시 띄우면 이력이 비어 있다. 실제 서버의 "이력 없음" 과 같은 응답(`Good_NoData`)을 낸다.
+- 메모리: 표본 하나를 원시 배열 세 칸(long·double·int)으로 두면 약 20바이트다. 기본 1,000개면 노드당 약 20 KB이고, 노드 5,000개면 약 100 MB 다.
+  기본값은 0단계 힙 측정(§14)을 보고 정한다.
 
 ---
 
@@ -563,11 +686,36 @@ Write (filter.setAttribute, 타입은 Milo 가 먼저 본다)
 | 세션 한도 | CreateSession 에 `Bad_TooManySessions` | 재접속 간격·재시도. 장비 설정 `maxSessions` 로 만든다(1단계) |
 
 - 새 ErrorMode `STATUS` 를 enum **끝에** 붙인다(DB 코드 5). 순서가 곧 DB 코드다(`ErrorModeIntegerConverter`).
-- SIMULATION 모드처럼 대상 Simulation(=노드)과 유지 시간을 쓰고, 값 대신 StatusCode 를 건다. 풀리면 Good 으로 돌아간다.
-- StatusCode 를 둘 칸은 §13-8 에서 정한다.
+- STATUS 는 **SIMULATION 모드에 StatusCode 를 더한 것**이다(§7.4). 값을 쓰고 잠그는 동안 노드가 그 StatusCode 를 낸다. 잠금이 풀리면 Good 으로 돌아가고 시뮬레이션이 다음 주기에 값을 되돌린다.
+- StatusCode 를 둘 칸은 §13-8 에서 정한다(아래 §7.4).
 - 값 멈춤은 STATUS 의 한 갈래로 둔다(StatusCode Good + 타임스탬프 고정).
 - OPC UA 가 아닌 장비에서 STATUS 를 고르지 못하게 에러 검사와 편집기 양쪽에서 막는다.
 - Test Plan 에서 품질을 바꾸는 Action 은 이번 범위 밖이다. 필요하면 `TestPlanAction` 에 칸을 더한다.
+
+### 7.4 STATUS 모드의 동작과 저장 (§13-8)
+
+**동작: SIMULATION 모드 + StatusCode.** 지금 SIMULATION 에러(`SimulationErrorJob`)가 하는 일을 그대로 하고, 같은 시간 동안 노드의 StatusCode 를 바꾼다.
+
+```text
+STATUS 에러 발동
+  1. error_value 를 ServerData 에 ERROR_SIMULATION 으로 쓴다          ← SIMULATION 모드와 같다
+  2. simulation_stop 초 동안 잠근다(stopSimulationFor)                 ← 같다. 그동안 시뮬레이션이 값을 바꾸지 못한다
+  3. 같은 시간 동안 노드 StatusCode = 고른 코드                         ← STATUS 만의 일
+잠금이 풀림
+  → StatusCode 는 Good 으로 돌아간다
+  → 시뮬레이션이 다음 주기에 값을 다시 쓴다(복구)
+```
+
+- 클라이언트는 에러 동안 "에러 값 + 고른 StatusCode" 를 받고, 풀린 뒤 "시뮬레이션 값 + Good" 을 받는다. 값은 늘 `ServerData` 에서 나오므로(§6.2) 화면·REST 와 어긋나지 않는다.
+- StatusCode 의 만료는 잠금 만료와 같은 시각이다. OpcUaData 가 노드별로 (StatusCode, 만료 시각)을 들고 읽을 때 비교한다.
+- 더 높은 잠금(API_WRITE·PROTOCOL_WRITE)에 막혀 1을 쓰지 못하면 SIMULATION 모드처럼 에러 전체를 건너뛴다. StatusCode 도 걸지 않는다.
+- `error_value` 를 비우면 값을 쓰지 않고 지금 값을 그대로 잠근다. 잠긴 동안은 아무도 쓰지 않으므로 SourceTimestamp 도 멈춘다.
+  - "Good + 값 비움" 이 §7.3 의 **값 멈춤**이다. 따로 칸을 두지 않는다.
+  - "Uncertain_LastUsableValue + 값 비움" 은 마지막 값을 유지한 채 Uncertain 을 낸다.
+- 에러 편집기는 SIMULATION 의 칸(Target, Value, Hold seconds)에 Status code 고르기 하나를 더한다. 목록은 §2.1 표의 이름과 Good 이다.
+
+**저장: 에러 스키마 개편으로 푼다.** `errors` 를 공통 테이블 + 모드별 테이블로 나누는 개편(`docs/ERROR_SCHEMA_REDESIGN.md`)에서
+STATUS 는 자기 테이블 `error_status`(simulation_id, value NULL 허용, hold_seconds, status_code)를 갖는다. 다른 모드의 칸을 빌려 쓰지 않는다.
 
 ---
 
@@ -580,14 +728,59 @@ Write (filter.setAttribute, 타입은 Milo 가 먼저 본다)
 | `endpointPath` | Endpoint path | optional. `/` 로 시작, 공백 없음 | 1 | 비우면 `/`. 엔드포인트 URL 의 path |
 | `namespaceUri` | Namespace URI | optional. 서버 applicationUri 와 같으면 안 된다 | 1 | 비우면 `urn:onionsoftware:cts:<장비 이름>`. 서버 applicationUri 는 칸 없이 `urn:onionsoftware:cts:server:<장비 이름>` 로 고정한다(둘이 같으면 노드가 ns=1 로 간다, §2.5) |
 | `maxSessions` | Max sessions | optional, 1~1000 | 1 | 비우면 100(Milo 기본값). 넘으면 `Bad_TooManySessions` |
-| `members` | Member devices | optional. 장비 id 목록. §10.4 | 1 | 비우면 게이트웨이가 아니다. 하위 장비 노드(§4.5) |
+| `historySize` | History size | optional, 0~10000 | 1 | 노드당 이력 표본 수(§6.7). 0 이면 이력을 끈다. 비울 때의 기본값은 0단계 힙 측정 뒤 정한다 |
 | `securityPolicy` | Security | options | 3 | None / Basic256Sha256 Sign / Basic256Sha256 SignAndEncrypt |
 | `userName`, `userPassword` | User name / Password | optional | 3 | 비우면 Anonymous 만 |
 
 - `PROTOCOLS.OPC_UA = { text: 'OPC UA', transports: ['TCP'], port: { TCP: 4840 }, note: 'OPC UA server (opc.tcp). Each simulation target is a variable node.' }`
 - `PROTOCOL_ORDER` 끝과 `ApiController.TRANSPORT_PROTOCOLS` 의 TCP 집합에 `OPC_UA` 를 넣는다.
-- 공용 사례 `device-settings-cases.json` 에 OPC_UA 행을 더한다(빈 설정 통과, 잘못된 path, maxSessions 범위).
+- 공용 사례 `device-settings-cases.json` 에 OPC_UA 행을 더한다(빈 설정 통과, 잘못된 path, maxSessions·historySize 범위).
 - 설정이 바뀌면 다른 프로토콜처럼 장비를 다시 띄운다.
+- 하위 장비 목록은 설정 JSON 이 아니라 테이블에 둔다(§8.2). 편집기에서는 같은 폼 안의 칸으로 보인다.
+
+### 8.1 Simulation 의 Read only (§13-6)
+
+자기 노드의 읽기 전용을 정할 곳이다. 노드 하나가 Simulation 하나라(§4.1) Simulation 에 둔다.
+
+| 항목 | 내용 |
+|---|---|
+| 열 | `simulations.read_only`(int, 0/1). `enabled` 와 같은 꼴. `ddl-auto=update` 가 만들고 옛 행은 NULL = 0 으로 읽는다 |
+| 화면 | 시뮬레이션 편집기에 "Read only" 체크. 장비가 OPC_UA 일 때만 보인다. 일괄 등록 엑셀에 `read_only` 열(비우면 0) |
+| 다른 프로토콜 | 칸이 보이지 않고 저장할 때 0 으로 둔다. 하위 장비 노드의 읽기 전용은 이 칸이 아니라 프로토콜이 정한다(§6.6) |
+| 검사 | OPC_UA 가 아닌 장비에 1 이 오면 `Read only applies to OPC UA devices only.`(Java·JS 같은 문구) |
+| 걸리는 곳 | 클라이언트 Write 만(§6.6). Test Plan·REST·편집기·시뮬레이션은 그대로 쓴다 |
+
+### 8.2 게이트웨이 하위 장비 테이블 (§13-13)
+
+하위 장비 목록을 설정 JSON 에 넣지 않고 테이블로 둔다. **FK 는 걸지 않는다.**
+
+```text
+opcua_gateway_members
+  id          PK (IDENTITY)
+  gateway_id  int   게이트웨이 장비 id
+  member_id   int   하위 장비 id
+  UNIQUE (gateway_id, member_id)
+```
+
+하위 장비가 지워져도 행을 지우지 않는다. 게이트웨이 설정에 "없는 장비로 가는 경로" 가 남은 상태가 되고, 이것을 장애 시뮬레이션으로 쓴다.
+실제 게이트웨이(Kepware 등)도 뒤의 장비가 사라지면 설정은 그대로이고 태그가 Bad 품질을 낸다.
+
+| 상황 | 게이트웨이 노드 | 클라이언트가 받는 것 |
+|---|---|---|
+| 하위 장비 꺼짐·기동 실패 | 남는다 | `Bad_NoCommunication` |
+| 하위 장비 System Error | 남는다 | `Bad_CommunicationError` |
+| **하위 장비를 지움, 게이트웨이는 계속 떠 있음** | 남는다. `OpcUaRuntime` 이 그 장비를 "지워짐" 으로 표시한다 | Read·Write 모두 `Bad_ConfigurationError` |
+| 하위 장비를 지운 뒤 게이트웨이 재기동(앱 재시작 포함) | Simulation 까지 지워져 노드를 만들 근거가 없다. 폴더·노드를 만들지 않는다 | `Bad_NodeIdUnknown` |
+
+- 지워짐 표시는 장비 삭제 경로가 `OpcUaRuntime.onDeviceDeleted(id)` 를 불러 건다. 패킷 경로에서 DB 를 보지 않는다는 원칙을 지킨다.
+  `DeviceService.deleteDevice` 와 `GroupService.deleteGroup`(JPA cascade 로 장비를 지우므로, 지우기 전에 장비 id 를 모아 부른다) 두 곳이다.
+- 노드 수를 지키려고 OpcUaRuntime 은 하위 장비마다 마지막으로 만든 노드 목록(target·타입)을 메모리에 들고 있다. 재기동하면 사라진다.
+- 게이트웨이 기동 때 없는 하위 장비 id 를 만나면 WARN 한 줄을 남긴다(`Gateway GW-1: member device 12 does not exist.`).
+- 게이트웨이 자신을 지우면 `deleteDevice` 가 그 게이트웨이의 행을 지운다. 그룹 삭제로 남은 게이트웨이 행은 읽는 곳이 없어 해가 없다.
+- 없는 장비 id 가 나중에 다른 장비를 가리키는 일은 없다. MariaDB(10.2.4+)·SQL Server 모두 IDENTITY 값을 다시 쓰지 않는다.
+- 순서 열은 두지 않는다. Browse 폴더는 하위 장비 이름순이다.
+- 게이트웨이가 아닌 장비(OPC_UA 가 아닌 것)의 `gateway_id` 행은 검사가 막는다(§10.4).
+- FK 가 없으므로 `DbPortabilityIT` 에는 테이블과 UNIQUE 가 두 DB 에 만들어지는지만 더한다.
 
 ---
 
@@ -595,7 +788,10 @@ Write (filter.setAttribute, 타입은 Milo 가 먼저 본다)
 
 | 화면 | 바꿀 것 |
 |---|---|
-| 장비 편집기·일괄 등록 상세 폼 | §8 의 칸. 편집기가 기준이고 일괄 등록은 그대로 따른다. `members` 는 편집기에서 장비 다중 선택(`cts-select.js`), 일괄 등록 엑셀에서는 장비 이름을 쉼표로 적는다 |
+| 장비 편집기·일괄 등록 상세 폼 | §8 의 칸. 편집기가 기준이고 일괄 등록은 그대로 따른다. 하위 장비(§8.2)는 편집기에서 장비 다중 선택(`cts-select.js`, 라벨 "Member devices"), 일괄 등록 엑셀에서는 장비 이름을 쉼표로 적는다 |
+| 장비 삭제 확인 | 지울 장비가 게이트웨이의 하위 장비면 확인 창에 알린다: `This device is a member of gateway GW-1. Its nodes there will report Bad_ConfigurationError.` |
+| 장비 편집기(게이트웨이) | 지워진 하위 장비는 `Missing device #12` 로 보이고, 사용자가 빼거나 그대로 둘 수 있다 |
+| 시뮬레이션 편집기·일괄 등록(OPC_UA) | "Read only" 체크·`read_only` 열(§8.1) |
 | ServerData(게이트웨이) | 자기 노드 카드 + 하위 장비 목록(이름·프로토콜·상태, 각 장비의 ServerData 화면으로 가는 링크). 하위 값은 하위 장비 화면에서 본다 |
 | 시뮬레이션 편집기·일괄 등록 | target 입력 보조(`cts-target-aid.js`)에 NodeId 문법·예시. 타입 선택지는 §5 표 |
 | ServerData | EtherNet/IP 처럼 키-값 카드 하나(`Node ID` / 값). 2단계에 품질 열 |
@@ -636,13 +832,15 @@ EtherNet/IP 의 예전 접두어 처리(`legacyPrefixOf`)는 EtherNet/IP 에만 
 
 `DataTypeRules.OPC_UA` 를 §5 표 순서로 둔다. target 형식과 무관하게 같은 목록이다.
 
-### 10.4 게이트웨이 (`members`)
+### 10.4 게이트웨이 하위 장비
 
-`DeviceSettingsValidator` ↔ `cts-device-form.js` 에 같은 문구로 넣는다. 이름 충돌은 Simulation 을 알아야 하므로 서버 검사만 한다.
+하위 장비는 테이블(§8.2)에 두지만 편집기에서는 설정 칸과 같은 폼에서 고른다. 그래서 검사도 `DeviceSettingsValidator` ↔ `cts-device-form.js` 에 같은 문구로 넣는다.
+장비를 저장하는 REST 가 설정과 하위 장비 id 목록을 함께 받아 한 번에 검사한다. 이름 충돌은 Simulation 을 알아야 하므로 서버 검사만 한다.
 
 | 입력 | 결과 |
 |---|---|
-| 없는 장비 id | `Member device {id} does not exist.` |
+| OPC_UA 가 아닌 장비에 하위 장비 | `Only OPC UA devices can have member devices.` |
+| 새로 넣은 id 가 없는 장비 | `Member device {id} does not exist.` 이미 들어 있던 id 가 지워진 장비인 것은 그대로 저장한다(§8.2) |
 | 자기 자신 | `A device cannot be a member of itself.` |
 | OPC_UA 장비 | `An OPC UA device cannot be a member of another OPC UA device.` |
 | DB 장비 | `DB devices have no server data and cannot be members.` |
@@ -684,7 +882,9 @@ EtherNet/IP 의 예전 접두어 처리(`legacyPrefixOf`)는 EtherNet/IP 에만 
 | `TestPlanValidatorTest` | OPC_UA 의 A4·A6. EtherNet/IP 사례가 그대로 통과하는지 |
 | `OpcUaTypesTest` | §5·§5.1 표의 Variant 변환과 경계값 |
 | `ServerDataReadTypedTest` | `readTyped` 왕복: Modbus·XGT 의 모든 `data_type`·바이트 순서에서 `setServerData` 로 쓴 값을 `readTyped` 가 그대로 읽는다. 경계값(최댓값·음수·NaN 아닌 실수) 포함 |
-| `DeviceSettingsValidatorTest` + 공용 사례 | §10.4 의 `members` 규칙 |
+| `DeviceSettingsValidatorTest` + 공용 사례 | §10.4 의 하위 장비 규칙 |
+| `ProtocolWritabilityTest` | §6.6 표: Modbus 1_·3_ 쓰기, 2_·4_ 읽기 전용, OPC Agent 읽기 전용, RCU AI·DI 읽기 전용, GENERIC 정의의 writable |
+| `HistoryBufferTest` | §6.7 링 버퍼: 넘칠 때 오래된 것부터, 기간·개수 제한, ContinuationPoint 이어 읽기 |
 
 ### 12.2 JUnit 통합 시험
 
@@ -694,12 +894,18 @@ Milo `milo-sdk-client` 1.1.8 을 `testImplementation` 으로 넣고, `OpcUaIOSer
 - Browse: 장비 폴더 아래 §4.4 트리
 - Read: 타입별 Variant, StatusCode Good, SourceTimestamp 가 마지막 쓰기 시각
 - Subscription: 시뮬레이션이 바꾼 값이 samplingInterval 안에 온다
-- Write: 맞는 타입 → `ServerData` 가 바뀌고 stopOnControl 잠금이 걸린다. 틀린 타입 → `Bad_TypeMismatch`. API 잠금 중 → Good 이지만 값은 그대로
+- Write: 맞는 타입 → `ServerData` 가 바뀌고 stopOnControl 잠금이 걸린다. 틀린 타입 → `Bad_TypeMismatch`. API 잠금 중 → Good 이지만 값은 그대로.
+  Read only 노드 → `Bad_NotWritable` 이고 값은 그대로. 같은 노드에 REST 쓰기는 된다
+- View·Attribute 덤(§2.7): BrowseNext, TranslateBrowsePathsToNodeIds, RegisterNodes, AccessLevel·Historizing·Description 읽기,
+  IndexRange Write → `Bad_IndexRangeInvalid`, Percent deadband → `Bad_FilterNotAllowed`
+- HistoryRead raw: 시뮬레이션이 쓴 값들이 시간 순으로 오고, numValuesPerNode 로 끊으면 ContinuationPoint 로 이어진다. `historySize=0` 이면 `Bad_HistoryOperationUnsupported`
 - System Error 4종: §7.1 표의 "클라이언트가 보는 것"
 - `maxSessions=1` 에서 두 번째 세션 → `Bad_TooManySessions`
 - 게이트웨이: Modbus 하위 장비에 UI32·FP32 Simulation → 게이트웨이 노드가 해석된 값을 같은 타입으로 준다.
   게이트웨이 Write → 하위 `ServerData` 가 바뀌고 하위 stopOnControl 잠금. 하위 장비를 멈추면 `Bad_NoCommunication`,
-  하위에 DISCONNECT 를 걸면 `Bad_CommunicationError`, 풀면 Good. 하위 Simulation 을 더하면 노드가 생긴다
+  하위에 DISCONNECT 를 걸면 `Bad_CommunicationError`, 풀면 Good. 하위 Simulation 을 더하면 노드가 생긴다.
+  하위 `4_` target 노드에 Write → `Bad_NotWritable`. 하위 장비에 API 잠금 → 게이트웨이 Write 는 Good 이고 값은 그대로
+- 게이트웨이 테이블(§8.2): 하위 장비를 `deleteDevice` 로 지우면 행은 남고 그 노드는 `Bad_ConfigurationError`. 그룹 삭제로 지워도 같다. 게이트웨이를 다시 띄우면 `Bad_NodeIdUnknown`
 - 같은 IP 에서 장비 20개에 1초 안에 접속 → 모두 성공(rate limit 이 꺼졌는지)
 
 ### 12.3 testkit `s28_opc_ua`
@@ -710,9 +916,12 @@ testkit 은 파이썬 표준 라이브러리만 쓴다. 다른 프로토콜처�
   Hello → OpenSecureChannel → CreateSession → ActivateSession → Browse·Read·Write → CreateSubscription·CreateMonitoredItems·Publish.
 - 시나리오: `ZZTMP_` 장비를 15900번대에 만들고 → STATIC·SEQUENCE 시뮬레이션 등록 → Read·Subscribe 로 값 확인
   → Write 후 REST 로 값·잠금 확인 → DISCONNECT 에러를 걸고 접속 거부 확인 → 정리.
-- 게이트웨이 시나리오: `ZZTMP_` Modbus 장비와 그것을 `members` 로 품은 OPC UA 장비를 만들고,
-  같은 값을 Modbus(다른 시나리오처럼 소켓으로 짠 FC3 요청, 예: s07 의 `fc6`)와 OPC UA 로 읽어 같은지 본다. OPC UA 로 쓴 값이 Modbus 로 읽히는지도 본다.
-- 대안은 Milo 클라이언트로 만든 Java probe 를 시나리오가 부르는 것이다(§13-9).
+- 시나리오에 읽기 전용도 넣는다: Read only Simulation 노드에 Write → `Bad_NotWritable`, 같은 노드를 REST 로 API 잠금 → Write 는 Good 이고 값은 그대로.
+- 게이트웨이 시나리오: `ZZTMP_` Modbus 장비와 그것을 하위 장비로 품은 OPC UA 장비를 만들고,
+  같은 값을 Modbus(다른 시나리오처럼 소켓으로 짠 FC3 요청, 예: s07 의 `fc6`)와 OPC UA 로 읽어 같은지 본다. OPC UA 로 쓴 값이 Modbus 로 읽히는지,
+  `4_` target 노드 Write 가 `Bad_NotWritable` 인지도 본다. 마지막에 하위 장비를 지워 그 노드가 `Bad_ConfigurationError` 를 내는지 본다.
+- 최소 클라이언트에 HistoryRead(raw)·TranslateBrowsePaths 를 넣는 것은 JUnit 통합 시험(§12.2)이 맡으므로 testkit 에서는 뺀다.
+- 1단계는 파이썬 최소 구현으로 한다(§13-9). 막히면 Milo 클라이언트로 만든 Java probe 를 시나리오가 부르는 길로 바꾼다.
 
 ### 12.4 회귀
 
@@ -721,26 +930,26 @@ Milo 를 넣어도 Netty·Guava 버전은 바뀌지 않는다(§2.4). 그래도 
 
 ---
 
-## 13. 정할 것
+## 13. 정할 것 (2026-11-26 결정)
 
-| # | 질문 | 권장 |
+| # | 질문 | 결정 |
 |---|---|---|
 | 1 | Milo 버전 | **1.1.8**. 1.2.0 이 0단계 전에 정식으로 나오면 그것으로(같은 Netty 4.1 줄) |
-| 2 | **MK119 의 OPC UA 클라이언트가 무엇을 하나**: Read 폴링인가 Subscription 인가, Browse 를 하나, 보안·인증은, NodeId 를 ns index 로 부르나 nsu 로 부르나, 어떤 타입을 받나 | 확인 필요. 1단계 시험 우선순위와 §13-3·4 가 이 답에 달렸다 |
-| 3 | 노드 모델 | A(Simulation = 노드). MK119 가 Browse 메타데이터를 쓰면 B 를 4단계로 |
+| 2 | MK119 의 OPC UA 클라이언트가 무엇을 하나 | 아직 모른다. 그래서 **표준 데이터 접근 서비스를 가능한 한 다 받는다**(§2.7). Read·Subscription·Browse·Write 에 TranslateBrowsePaths·RegisterNodes·HistoryRead(raw)까지. 보안은 3단계 그대로 |
+| 3 | 노드 모델 | A(Simulation = 노드) |
 | 4 | 기본 타입 | FP64HA(Double) |
 | 5 | Browse 폴더 구분자 | `.` |
-| 6 | 클라이언트 Write 허용 | 모든 노드 READ_WRITE. 읽기 전용 노드가 필요해지면 그때 칸을 더한다 |
-| 7 | 잠금에 막힌 Write 의 응답 | Good + 로그(다른 프로토콜과 같다). `Bad_NotWritable` 로 바꾸면 OPC UA 만 규칙이 달라진다 |
-| 8 | STATUS 모드의 StatusCode 를 둘 곳 | `errors` 에 새 정수 열 `status_code`. `errorValue` 를 다른 뜻으로 재사용하지 않는다(`ddl-auto=update` 로 열이 생긴다) |
-| 9 | testkit 클라이언트 | 파이썬 최소 구현(표준 라이브러리 규칙, 다른 시나리오와 같은 방식) |
-| 10 | 광고 hostname 설정 칸 `advertisedHost` | 1단계에는 두지 않는다. Milo 가 요청 host 에 맞는 엔드포인트를 돌려주므로 같은 망이면 필요 없다(§3.3). NAT·Docker 뒤에서 쓸 일이 생기면 더한다 |
-| 11 | slf4j 1.7 에서 `NonceUtil` 스레드가 `NoSuchMethodError` 로 끝나는 것(§2.4) | 그대로 둔다. 기능 영향이 없고, 첫 OPC UA 장비 기동 때 까닭을 INFO 로 남긴다. slf4j 2 는 Spring Boot 3 때 함께 |
-| 12 | OPC UA 장비당 힙 약 8 MB(§14) | 받아들이고 매뉴얼 메모리 요구에 적는다("OPC UA 장비 100대마다 1 GB 더"). 장비 수 상한은 두지 않는다 |
-| 13 | 하위 장비를 정하는 방법(§4.5) | 게이트웨이 설정 `members`(장비 id 목록). 그룹 트리로 정하면 장비를 옮기기만 해도 노드가 사라져 놀라기 쉽다. 한 장비를 여러 게이트웨이에 넣는 것은 허용 |
-| 14 | 하위 노드 NodeId 에 쓰는 이름 | 장비 이름(`Modbus-1.3_100`). 읽기 쉽고 현장과 같다. 이름을 바꾸면 NodeId 가 바뀌는 것은 받아들인다 |
-| 15 | 하위 장비가 꺼졌을 때·System Error 일 때 | 노드는 두고 `Bad_NoCommunication` / `Bad_CommunicationError`(§6.5). 실제 게이트웨이와 같다 |
-| 16 | 하위 노드 Write | 허용. 하위 장비에 `PROTOCOL_WRITE` 로 쓴다 |
+| 6 | 클라이언트 Write 허용 | **노드마다 읽기 전용을 둔다**(§6.6). 자기 노드는 Simulation 의 Read only(§8.1), 하위 장비 노드는 그 프로토콜로 쓸 수 있는가(Modbus FC2·FC4 영역은 읽기 전용) |
+| 7 | 잠금에 막힌 Write 의 응답 | **읽기 전용과 구분한다.** 읽기 전용은 `Bad_NotWritable`, 잠금은 Good + 로그(§6.6) |
+| 8 | STATUS 모드 | 동작: SIMULATION 모드 + StatusCode. 값을 쓰고 잠그는 동안 StatusCode, 풀리면 Good 이고 시뮬레이션이 다음 주기에 복구(§7.4). StatusCode 는 에러 스키마 개편의 `error_status` 테이블에 둔다(`docs/ERROR_SCHEMA_REDESIGN.md`) |
+| 9 | testkit 클라이언트 | 일단 파이썬 최소 구현 |
+| 10 | 광고 hostname 설정 칸 `advertisedHost` | **보류.** 쓰임새는 §3.5. 1단계에는 두지 않는 것을 권한다 |
+| 11 | slf4j 1.7 에서 `NonceUtil` 스레드가 `NoSuchMethodError` 로 끝나는 것(§2.4) | 그대로 둔다. 첫 OPC UA 장비 기동 때 까닭을 INFO 로 남긴다. slf4j 2 는 Spring Boot 3 때 함께 |
+| 12 | OPC UA 장비당 힙 약 8 MB(§14) | 받아들이고 매뉴얼 메모리 요구에 적는다. 장비 수 상한은 두지 않는다 |
+| 13 | 하위 장비를 정하는 방법(§4.5) | 별도 테이블 `opcua_gateway_members`, **FK 없음**(§8.2). 지워진 하위 장비는 행이 남아 `Bad_ConfigurationError` 를 내는 장애 시뮬레이션이 된다 |
+| 14 | 하위 노드 NodeId 에 쓰는 이름 | 장비 이름(`Modbus-1.3_100`). 장비 이름이 유일하므로 문제없다 |
+| 15 | 하위 장비가 꺼졌을 때·System Error 일 때 | 노드는 두고 `Bad_NoCommunication` / `Bad_CommunicationError`(§6.5) |
+| 16 | 하위 노드 Write | 6·7 과 같다. 하위 프로토콜이 쓸 수 있는 target 만 쓰고, 하위 장비의 잠금에 막히면 Good + 로그(§6.6) |
 
 ---
 
@@ -749,7 +958,7 @@ Milo 를 넣어도 Netty·Guava 버전은 바뀌지 않는다(§2.4). 그래도 
 | 단계 | 내용 | 끝났다고 보는 기준 |
 |---|---|---|
 | **0. 스파이크** | Milo 1.1.8 추가. 장비 하나를 손으로 띄워 UaExpert 로 본다 | 아래 확인 목록이 모두 답을 가짐. 기존 build·dbTest·testkit 통과 |
-| 1. 기본 | `OPC_UA` 프로토콜, None/Anonymous, Simulation = 노드, **게이트웨이 하위 장비 노드(§4.5·§6.5, `readTyped`)**, Read·Write·Subscribe, 설정 칸, 검사(Java·JS), ServerData 화면, System Error 5종, §12.1~12.3 | MK119 가 붙어 값을 받는다. 같은 하위 장비 값을 장비 프로토콜과 OPC UA 로 읽어 같다 |
+| 1. 기본 | `OPC_UA` 프로토콜, None/Anonymous, Simulation = 노드, **게이트웨이 하위 장비 노드(§4.5·§6.5, `readTyped`, `opcua_gateway_members`)**, §2.7 의 표준 서비스(HistoryRead raw 포함), 읽기 전용(§6.6, Simulation Read only), 설정 칸, 검사(Java·JS), ServerData 화면, System Error 5종, §12.1~12.3 | MK119 가 붙어 값을 받는다. 같은 하위 장비 값을 장비 프로토콜과 OPC UA 로 읽어 같다 |
 | 2. 품질 | ErrorMode `STATUS`, 에러 편집기, ServerData 품질 열 | §7.3 표의 장애를 만들 수 있다 |
 | 3. 보안 | Basic256Sha256 Sign/SignAndEncrypt, 인증서·신뢰 목록, UserName | MK119 가 보안 엔드포인트로 붙는다 |
 | 4. 모델 (필요할 때) | 노드 모델(B), NodeSet2 import(C) | — |
@@ -768,7 +977,8 @@ Milo 를 넣어도 Netty·Guava 버전은 바뀌지 않는다(§2.4). 그래도 
 - [x] host `0.0.0.0` 일 때 GetEndpoints 가 돌려주는 URL(§3.3) — 요청 host 에 맞는 것 하나
 - [x] 장비 50개 기동 시간과 힙 사용량 — 아래
 - [ ] UaExpert 와 MK119 실물로 Browse·Read·Subscribe·Write
-- [ ] 게이트웨이 노드 수에 따른 힙: cts_std 장비 80대(Simulation 수천 개)를 `members` 로 품은 게이트웨이 하나(§4.5)
+- [ ] 게이트웨이 노드 수에 따른 힙: cts_std 장비 80대(Simulation 수천 개)를 하위 장비로 품은 게이트웨이 하나(§4.5). 이력 `historySize` 기본값도 이것으로 정한다(§6.7)
+- [ ] `CtsNamespace.historyRead` 재정의로 HistoryRead raw 가 Milo 클라이언트에 오는가(§6.7)
 
 서버 50개(노드 20개씩)를 한 JVM 에 띄운 결과(스파이크, `logs/upgrade/6-opcua-doc/probe2-results.txt`):
 
@@ -791,8 +1001,9 @@ Milo 를 넣어도 Netty·Guava 버전은 바뀌지 않는다(§2.4). 그래도 
 |---|---|
 | 빌드 | `build.gradle`(`milo-sdk-server` 1.1.8, 테스트용 `milo-sdk-client` 1.1.8) |
 | enum | `enums/Protocol`(OPC_UA 끝에 추가, `NETTY_PROTOCOLS`), 2단계 `enums/ErrorMode`(STATUS 끝에 추가) |
-| 새 클래스 | `io/opcua/OpcUaIOServer`, `OpcUaRuntime`(하위 장비 역색인 포함), `CtsNamespace`(자기 노드·하위 장비 폴더), `CtsTransport`, `CtsApplicationContext`, `OpcUaTypes`; `io/netty/serverData/OpcUaData` |
-| 게이트웨이 | `ServerData` 와 프로토콜별 하위 클래스(`readTyped`), `SimulationService.reindexDevice`(게이트웨이에 알림), `DeviceService`(이름 변경·삭제 때 `members` 정리·알림) |
+| 새 클래스 | `io/opcua/OpcUaIOServer`, `OpcUaRuntime`(하위 장비 역색인 포함), `CtsNamespace`(자기 노드·하위 장비 폴더·historyRead), `CtsTransport`, `CtsApplicationContext`, `OpcUaTypes`, `HistoryBuffer`; `io/netty/serverData/OpcUaData`, `ProtocolWritability` |
+| 게이트웨이 | `ServerData` 와 프로토콜별 하위 클래스(`readTyped`), `SimulationService.reindexDevice`(게이트웨이에 알림), `DeviceService`·`GroupService`(이름 변경·삭제 때 `OpcUaRuntime` 에 알림) |
+| DB | 새 엔터티 `db/bean/OpcUaGatewayMember`(FK 없음) + 저장소, `Simulation`(`read_only`), `DbPortabilityIT` 사례 |
 | 실행 | `io/netty/IOServer`(전송 계층 훅을 protected 로), `io/netty/IOServerFactory` |
 | 값·칸 | `ServerDataCells`(canonical·normalizeAddress·protocolOf), `ServerData`(`readValueAt`·`applySetServerData` 분기), `DataTypeRules` |
 | 검사 | `SimulationTargetValidator`, `DeviceSettingsValidator`, `TestPlanValidator`, `SimulationService`(중복 검사), `ServerDataWriteService`, `ApiController`(`TRANSPORT_PROTOCOLS`) |
@@ -807,8 +1018,9 @@ Milo 를 넣어도 Netty·Guava 버전은 바뀌지 않는다(§2.4). 그래도 
 ## 16. 이번 범위 밖
 
 - `OPC_AGENT` 는 그대로 둔다.
-- 게이트웨이 중첩(OPC UA 장비를 다른 OPC UA 장비의 `members` 로), 하위 장비별 노드 고르기(하위 Simulation 전부가 노드가 된다).
-- Method 호출, Event·Alarms & Conditions, HistoryRead, 배열·구조체·String·DateTime 노드.
+- 게이트웨이 중첩(OPC UA 장비를 다른 OPC UA 장비의 하위 장비로), 하위 장비별 노드 고르기(하위 Simulation 전부가 노드가 된다).
+- Method 호출, Event·Alarms & Conditions, HistoryRead 의 raw 밖 갈래(Processed·AtTime), HistoryUpdate, 배열·구조체·String·DateTime 노드.
+- Modbus FC16 이 값을 쓰지 않는 문제(§6.6)는 OPC UA 와 별개로 따로 고친다.
 - Discovery Server(LDS) 등록, Reverse Connect.
 - `ServerDataValueRules` 의 SI64 범위가 ±2^53 을 넘는 값을 받는 문제는 모든 프로토콜에 해당한다. 따로 고친다.
 - slf4j 2·logback 1.4 이전. Spring Boot 3(jakarta, Hibernate 6)와 함께 따로 한다. 그때 §2.4 의 `NonceUtil` 오류가 사라진다.
