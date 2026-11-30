@@ -115,7 +115,7 @@ class DbPortabilityIT {
             Map<String, Map<Object, Map<String, Object>>> before = snapshot(j);
 
             // 1. 첫 기동
-            section("1. 1.x DB 에 처음 기동", "devices 4(Modbus·SNMP·BACnet·EtherNet/IP, 모두 꺼짐), simulations 10, groups 2, errors 1");
+            section("1. 1.x DB 에 처음 기동", "devices 4(Modbus·SNMP·BACnet·EtherNet/IP, 모두 꺼짐), simulations 10, groups 2, errors 7");
             ctx = boot(name);
             StartupReport r = ctx.getBean(StartupReport.class);
             check(r.getProblems().isEmpty(), "기동 확인에 문제가 없다", "[]", r.getProblems());
@@ -125,6 +125,8 @@ class DbPortabilityIT {
             }
             checkChanged(r, "Data types of simulations", 9);
             checkChanged(r, "EtherNet/IP simulation targets", 2);
+            checkChanged(r, "Error mode tables", 5);
+            checkChanged(r, "Legacy error columns", 6);
             if (db == Db.SQLSERVER) {
                 long narrow = narrowColumns(colsBefore).size();
                 checkChanged(r, "Unicode text columns", (int) narrow);
@@ -147,6 +149,8 @@ class DbPortabilityIT {
                 List<String> changedTypes = new ArrayList<>();
                 for (Map.Entry<String, Map<String, SchemaInspector.Column>> t : colsBefore.entrySet()) {
                     for (SchemaInspector.Column c : t.getValue().values()) {
+                        // errors 의 모드 칸은 모드 테이블로 옮겨 지운다(아래 3절에서 본다)
+                        if (t.getKey().equals("errors") && LEGACY_ERROR_COLUMNS.contains(c.name.toLowerCase(Locale.ROOT))) continue;
                         SchemaInspector.Column a = colsAfter.get(t.getKey()).get(c.name.toLowerCase(Locale.ROOT));
                         if (a == null || !a.type.equalsIgnoreCase(c.type) || a.size != c.size) changedTypes.add(c + " -> " + a);
                     }
@@ -159,10 +163,11 @@ class DbPortabilityIT {
             // 3. 데이터
             section("3. 데이터 보존과 data_type", "기동 전후 행 비교");
             Map<String, Map<Object, Map<String, Object>>> after = snapshot(j);
-            for (String t : Arrays.asList("groups", "devices", "errors")) {
+            for (String t : Arrays.asList("groups", "devices")) {
                 check(before.get(t).equals(after.get(t)), t + " 의 모든 행이 그대로다", before.get(t).size() + "행 동일",
                         diff(before.get(t), after.get(t)));
             }
+            errorTables(j, colsAfter, before.get("errors"), after.get("errors"));
             check(before.get("simulations").keySet().equals(after.get("simulations").keySet()), "simulations 행 수·id 가 그대로다",
                     before.get("simulations").keySet(), after.get("simulations").keySet());
             List<String> otherChanges = new ArrayList<>();
@@ -254,12 +259,87 @@ class DbPortabilityIT {
             check(page.contains("id=\"startupAlert\"") && page.contains("protocol_definitions.description"),
                     "모든 화면 상단 바에 알림이 뜬다(/devices)", "startupAlert 와 열 이름",
                     page.contains("id=\"startupAlert\"") ? "있음" : "없음");
+
+            // 11. 에러 모드 테이블에 JPA 로 쓰기
+            section("11. 에러 모드 테이블", "ErrorService 로 모드마다 만들고 읽고, 시뮬레이션을 지워 값 에러가 함께 지워지는지 본다");
+            errorModes(ctx);
         } finally {
             if (ctx != null) ctx.close();
             if (!Boolean.getBoolean("cts.it.keep")) dropDb(admin, name);
             writeReport(name);
         }
         assertTrue(failures.isEmpty(), "실패 " + failures.size() + "건:\n" + String.join("\n", failures));
+    }
+
+    private static final Set<String> LEGACY_ERROR_COLUMNS = new HashSet<>(Arrays.asList(
+            "error_duration", "timeout", "garbage_length", "simulation_id", "error_value", "simulation_stop"));
+
+    /** 옛 errors 한 테이블 → 공통 errors + 모드 테이블로 옮긴 결과 */
+    private void errorTables(JdbcTemplate j, Map<String, Map<String, SchemaInspector.Column>> cols,
+                             Map<Object, Map<String, Object>> before, Map<Object, Map<String, Object>> after) {
+        Set<String> left = new TreeSet<>(cols.get("errors").keySet());
+        check(left.equals(new TreeSet<>(Arrays.asList("id", "device_id", "mode", "frequency", "interval", "enabled"))),
+                "errors 에는 공통 칸만 남는다", "[device_id, enabled, frequency, id, interval, mode]", left);
+        check(after.keySet().equals(new TreeSet<>(Arrays.asList(1, 2, 3, 4, 5))), "옮길 수 없는 행(6 mode 없음, 7 값 없음)은 지워진다",
+                "[1, 2, 3, 4, 5]", after.keySet());
+        List<String> commonChanged = new ArrayList<>();
+        for (Object id : after.keySet()) {
+            for (String c : Arrays.asList("device_id", "mode", "frequency", "enabled")) {
+                if (!Objects.equals(before.get(id).get(c), after.get(id).get(c))) commonChanged.add(id + "." + c);
+            }
+        }
+        check(commonChanged.isEmpty(), "남은 행의 공통 칸은 그대로다", "[]", commonChanged);
+        check(Objects.equals(((Number) after.get(4).get("interval")).intValue(), 0), "interval 이 NULL 이던 행은 0", 0, after.get(4).get("interval"));
+        String got = String.join(" | ",
+                j.queryForList("SELECT error_id, duration_seconds FROM error_discard").toString(),
+                j.queryForList("SELECT error_id, duration_seconds, delay_seconds FROM error_timeout").toString(),
+                j.queryForList("SELECT error_id, duration_seconds, length FROM error_garbage").toString(),
+                j.queryForList("SELECT error_id, duration_seconds FROM error_disconnect").toString(),
+                j.queryForList("SELECT error_id, simulation_id, value, hold_seconds FROM error_simulation").toString(),
+                j.queryForList("SELECT error_id FROM error_status").toString()).toLowerCase(Locale.ROOT);
+        String want = "[{error_id=2, duration_seconds=30}] | [{error_id=1, duration_seconds=3, delay_seconds=0}] | "
+                + "[{error_id=3, duration_seconds=10, length=1024}] | [{error_id=4, duration_seconds=7}] | "
+                + "[{error_id=5, simulation_id=100, value=99.5, hold_seconds=15}] | []";
+        check(got.equals(want), "모드 테이블에 모드 칸만 옮겨진다(0 → 30, 2000 → 1024 로 맞춘다)", want, got);
+    }
+
+    /** 새 스키마에서 모드마다 저장·조회하고, 시뮬레이션을 지우면 그 값 에러도 지워지는지 */
+    private void errorModes(ConfigurableApplicationContext ctx) {
+        com.onionsoftware.mk119.commtestsuite.db.service.ErrorService es =
+                ctx.getBean(com.onionsoftware.mk119.commtestsuite.db.service.ErrorService.class);
+        JdbcTemplate app = ctx.getBean(JdbcTemplate.class);
+        String[][] forms = {
+                {"DISCARD", "durationSeconds", "4"},
+                {"TIMEOUT", "durationSeconds", "4", "delaySeconds", "2"},
+                {"GARBAGE", "durationSeconds", "4", "length", "16"},
+                {"DISCONNECT", "durationSeconds", "4"},
+                {"SIMULATION", "simulationName", "s101", "value", "7.5", "holdSeconds", "3"}};
+        List<String> saved = new ArrayList<>();
+        for (String[] f : forms) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("mode", f[0]);
+            row.put("frequency", 10);
+            row.put("interval", 60);
+            for (int i = 1; i < f.length; i += 2) row.put(f[i], f[i + 1]);
+            try {
+                com.onionsoftware.mk119.commtestsuite.db.bean.error.DeviceError e =
+                        es.create(10, com.onionsoftware.mk119.commtestsuite.web.bean.ErrorForm.fromRow(row));
+                com.onionsoftware.mk119.commtestsuite.db.bean.error.DeviceError back = es.selectErrorById(e.getId());
+                Integer mode = app.queryForObject("SELECT mode FROM errors WHERE id = ?", Integer.class, e.getId());
+                saved.add(back.getMode() + "=" + mode);
+            } catch (RuntimeException ex) {
+                saved.add(f[0] + " failed: " + ex.getMessage());
+            }
+        }
+        check(saved.equals(Arrays.asList("DISCARD=0", "TIMEOUT=1", "GARBAGE=2", "DISCONNECT=3", "SIMULATION=4")),
+                "다섯 모드를 저장하고 같은 모드로 읽는다. errors.mode 는 ErrorMode 순서", "[DISCARD=0, …, SIMULATION=4]", saved);
+        int listed = es.selectErrorsByDeviceId(10).size();
+        check(listed == 9, "장비 10 의 에러 목록(옮긴 1·2·3·5 + 새 5)", 9, listed);
+        int before = es.selectErrorsBySimulationId(100).size();
+        ctx.getBean(com.onionsoftware.mk119.commtestsuite.db.service.SimulationService.class).deleteSimulation(100);
+        int afterCount = app.queryForObject("SELECT COUNT(*) FROM error_simulation WHERE simulation_id = 100", Integer.class);
+        check(before == 1 && afterCount == 0, "시뮬레이션 100 을 지우면 그것을 대상으로 한 SIMULATION 에러(5)도 지워진다",
+                "1 → 0", before + " → " + afterCount);
     }
 
     private void unicodeRoundTrip(ConfigurableApplicationContext ctx, JdbcTemplate app) {
@@ -426,7 +506,15 @@ class DbPortabilityIT {
                     {108, 13, "s108", "REAL@TAG1", fixed("FP32AD", "1.5"), 1, 1, 0},
                     {109, 13, "s109", "DINT@TAG2", fixed("SI32AD", "5.0"), 1, 1, 3}});
             insert(j, "errors", "id,device_id,simulation_id,mode,frequency,enabled,timeout,garbage_length,interval,error_duration,error_value,simulation_stop",
-                    new Object[][]{{1, 10, 100, 1, 100, 0, 0, 0, 2, 3, 4242.0, 0}});
+                    new Object[][]{
+                            // 모드마다 한 행 + 옮길 수 없는 행 둘(docs/ERROR_SCHEMA_REDESIGN.md §9)
+                            {1, 10, 100, 1, 100, 0, 0, 0, 2, 3, 4242.0, 0},          // TIMEOUT. 쓰지 않는 simulation_id·error_value 가 차 있다
+                            {2, 10, null, 0, 50, 1, 0, 0, 5, 0, null, null},         // DISCARD. duration 0 → 30
+                            {3, 10, null, 2, 50, 1, 0, 2000, 5, 10, null, null},     // GARBAGE. length 2000 → 1024
+                            {4, 11, null, 3, 50, 0, 0, 0, null, 7, null, null},      // DISCONNECT. interval NULL → 0
+                            {5, 10, 100, 4, 20, 1, 0, 0, 10, 0, 99.5, 15},           // SIMULATION
+                            {6, 10, null, null, 10, 1, 0, 0, 5, 3, null, null},      // mode NULL → 지운다
+                            {7, 10, 100, 4, 10, 1, 0, 0, 5, 0, null, 5}});           // SIMULATION 인데 값 없음 → 지운다
         } finally {
             one.destroy();
         }
@@ -481,7 +569,8 @@ class DbPortabilityIT {
 
     /** 앱 테이블(엔티티 테이블 9개)의 varchar·char·text 열 */
     private static List<String> narrowColumns(Map<String, Map<String, SchemaInspector.Column>> cols) {
-        Set<String> app = new HashSet<>(Arrays.asList("groups", "devices", "simulations", "errors", "protocol_definitions",
+        Set<String> app = new HashSet<>(Arrays.asList("groups", "devices", "simulations", "errors", "error_discard",
+                "error_timeout", "error_garbage", "error_disconnect", "error_simulation", "error_status", "protocol_definitions",
                 "test_plans", "test_plan_actions", "test_plan_runs", "test_plan_run_actions"));
         List<String> out = new ArrayList<>();
         cols.forEach((t, cs) -> {

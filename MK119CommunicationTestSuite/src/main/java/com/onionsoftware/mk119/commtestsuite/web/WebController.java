@@ -1,13 +1,13 @@
 package com.onionsoftware.mk119.commtestsuite.web;
 
 import com.onionsoftware.mk119.commtestsuite.db.bean.Device;
-import com.onionsoftware.mk119.commtestsuite.db.bean.Error;
+import com.onionsoftware.mk119.commtestsuite.db.bean.error.DeviceError;
+import com.onionsoftware.mk119.commtestsuite.web.bean.ErrorView;
 import com.onionsoftware.mk119.commtestsuite.db.bean.Simulation;
 import com.onionsoftware.mk119.commtestsuite.db.service.DeviceService;
 import com.onionsoftware.mk119.commtestsuite.db.service.ErrorService;
 import com.onionsoftware.mk119.commtestsuite.db.service.SimulationService;
 import com.onionsoftware.mk119.commtestsuite.db.service.SimulationTargetValidator;
-import com.onionsoftware.mk119.commtestsuite.enums.ErrorMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -132,8 +132,9 @@ public class WebController {
 
     @RequestMapping("/editError/{error_id}")
     public String editError(Model model, @PathVariable Integer error_id) {
-        Error error = errorService.selectErrorById(error_id);
-        model.addAttribute("simulation", error);
+        DeviceError error = errorService.selectErrorById(error_id);
+        // 편집기는 화면에 실린 JSON 으로 읽는다. 엔터티 대신 REST 와 같은 모양(ErrorView)을 싣는다
+        model.addAttribute("error", ErrorView.of(error));
         model.addAttribute("device", error.getDevice());
         return "error_editor";
     }

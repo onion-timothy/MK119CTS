@@ -1,7 +1,6 @@
 package com.onionsoftware.mk119.commtestsuite.io.netty;
 
 import com.onionsoftware.mk119.commtestsuite.db.bean.Device;
-import com.onionsoftware.mk119.commtestsuite.db.service.ErrorService;
 import com.onionsoftware.mk119.commtestsuite.enums.Transport;
 import com.onionsoftware.mk119.commtestsuite.io.netty.handler.MkHandler;
 import com.onionsoftware.mk119.commtestsuite.io.netty.serverData.*;
@@ -14,7 +13,6 @@ import org.springframework.context.annotation.Scope;
 @Configuration("ioServerFactory")
 @RequiredArgsConstructor
 public class IOServerFactory {
-    private final ErrorService errorService;
     private final com.onionsoftware.mk119.commtestsuite.db.service.SimulationService simulationService;
     private final com.onionsoftware.mk119.commtestsuite.io.bacnet.BACnetService bacnetService;
     private final org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler taskScheduler;
@@ -29,7 +27,7 @@ public class IOServerFactory {
     @Scope("prototype")
     public IOServer ioServer(Device device) {
         device.getCommunicationSettings().put("transport", device.getTransport().name());
-        IOServer ioServer = new IOServer(device, errorService.selectEnabledErrorsByDeviceId(device.getId()));
+        IOServer ioServer = new IOServer(device);
         ioServer.setTaskScheduler(taskScheduler);
         ioServer.setServerData(serverData(device));
         return ioServer;

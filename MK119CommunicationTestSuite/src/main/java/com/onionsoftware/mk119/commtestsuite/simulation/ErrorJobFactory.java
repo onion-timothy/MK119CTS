@@ -1,8 +1,9 @@
 package com.onionsoftware.mk119.commtestsuite.simulation;
 
-import com.onionsoftware.mk119.commtestsuite.db.bean.Error;
+import com.onionsoftware.mk119.commtestsuite.db.bean.error.DeviceError;
+import com.onionsoftware.mk119.commtestsuite.db.bean.error.SystemError;
+import com.onionsoftware.mk119.commtestsuite.db.bean.error.ValueError;
 import com.onionsoftware.mk119.commtestsuite.db.service.SimulationService;
-import com.onionsoftware.mk119.commtestsuite.enums.ErrorMode;
 import com.onionsoftware.mk119.commtestsuite.io.db.DBDeviceService;
 import com.onionsoftware.mk119.commtestsuite.io.netty.IOServerInstances;
 import lombok.RequiredArgsConstructor;
@@ -10,9 +11,9 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 /**
- * Error 스케줄용 Runnable을 mode에 맞춰 생성한다.
- *  - SIMULATION 모드: {@link SimulationErrorJob} — errorValue를 ServerData/SQL에 밀어넣음
- *  - 그 외(DISCARD/TIMEOUT/GARBAGE/DISCONNECT): {@link ErrorJob} — IOServer 시스템 에러 플래그 활성화
+ * 에러 스케줄용 Runnable 을 에러 종류에 맞춰 만든다.
+ *  - 값 에러(SIMULATION·STATUS): {@link ValueErrorJob} — 값을 ServerData/SQL 에 쓰고 잠근다
+ *  - 시스템 에러(DISCARD·TIMEOUT·GARBAGE·DISCONNECT): {@link SystemErrorJob} — 장비 서버에 System Error 를 건다
  */
 @Component
 @RequiredArgsConstructor
@@ -23,10 +24,13 @@ public class ErrorJobFactory {
     @Lazy
     private final SimulationService simulationService;
 
-    public Runnable create(Error error) {
-        if (error.getMode() == ErrorMode.SIMULATION) {
-            return new SimulationErrorJob(error, ioServerInstances, dbDeviceService, simulationService);
+    public Runnable create(DeviceError error) {
+        if (error instanceof ValueError) {
+            return new ValueErrorJob((ValueError) error, ioServerInstances, dbDeviceService, simulationService);
         }
-        return new ErrorJob(error, ioServerInstances);
+        if (error instanceof SystemError) {
+            return new SystemErrorJob((SystemError) error, ioServerInstances);
+        }
+        throw new IllegalArgumentException("Unknown error type " + error.getClass().getSimpleName());
     }
 }

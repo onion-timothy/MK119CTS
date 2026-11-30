@@ -195,24 +195,52 @@ def add_simulation(device_id, name, target, policies, interval=1,
         'stopOnControl': stop_on_control})
 
 
-def add_error(device_id, mode, frequency=100, interval=3, duration=0,
-              simulation_id=None, error_value=None, simulation_stop=0,
-              timeout=0, garbage_length=0, enabled=1):
-    ok('/error/addError', 'PUT', {
-        'device': {'id': device_id}, 'mode': mode, 'frequency': frequency,
-        'enabled': enabled, 'timeout': timeout, 'garbageLength': garbage_length,
-        'simulation': {'id': simulation_id} if simulation_id else None,
-        'errorValue': error_value, 'simulation_stop': simulation_stop,
-        'interval': interval, 'errorDuration': duration})
-    errors = ok('/error/errors/%d' % device_id)
-    return errors[-1]['id'] if errors else None
+ERROR_MODES = ['DISCARD', 'TIMEOUT', 'GARBAGE', 'DISCONNECT', 'SIMULATION', 'STATUS']
+
+
+def error_body(device_id, mode, frequency=100, interval=3, enabled=1, duration=None,
+               delay=None, length=None, simulation_id=None, value=None, hold=None, status_code=None):
+    """POST /api/errors 본문. 그 모드에 쓰는 칸만 싣는다(남는 칸은 서버가 막는다).
+    mode 는 이름이나 ErrorMode 순번. docs/ERROR_SCHEMA_REDESIGN.md §6"""
+    if isinstance(mode, int):
+        mode = ERROR_MODES[mode]
+    body = {'deviceId': device_id, 'mode': mode, 'frequency': frequency,
+            'interval': interval, 'enabled': enabled}
+    for key, v in (('durationSeconds', duration), ('delaySeconds', delay), ('length', length),
+                   ('simulationId', simulation_id), ('value', value), ('holdSeconds', hold),
+                   ('statusCode', status_code)):
+        if v is not None:
+            body[key] = v
+    return body
+
+
+def add_error(device_id, mode, **kw):
+    """에러를 만들고 id 를 돌려준다. 검사에 걸리면 RuntimeError"""
+    return ok('/errors', 'POST', error_body(device_id, mode, **kw))['id']
+
+
+def try_add_error(device_id, mode, **kw):
+    """검사에 걸리는지 볼 때. (status, body) 를 돌려준다"""
+    return api('/errors', 'POST', error_body(device_id, mode, **kw))
+
+
+def errors(device_id):
+    return ok('/errors?device=%d' % device_id)
+
+
+def delete_error(error_id):
+    return api('/errors/%d' % error_id, 'DELETE')
+
+
+def set_error_enabled(error_id, enabled):
+    return ok('/errors/%d/enabled' % error_id, 'PUT', {'enabled': enabled})
 
 
 def delete_device_tree(device_id):
     """장비와 거기 달린 에러/시뮬레이션을 모두 지운다. 실패해도 계속 진행한다."""
-    for e in (api('/error/errors/%d' % device_id)[1] or []):
+    for e in (api('/errors?device=%d' % device_id)[1] or []):
         if isinstance(e, dict):
-            api('/error/deleteError/%d' % e['id'], 'DELETE')
+            delete_error(e['id'])
     for s in (api('/simulation/simulations/%d' % device_id)[1] or []):
         if isinstance(s, dict):
             api('/simulation/deleteSimulation/%d' % s['id'], 'DELETE')

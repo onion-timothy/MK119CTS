@@ -33,10 +33,17 @@ public class SchemaCheck {
         for (EntityPersister p : sf.getMetamodel().entityPersisters().values()) {
             if (!(p instanceof AbstractEntityPersister)) continue;
             AbstractEntityPersister ep = (AbstractEntityPersister) p;
-            Set<String> cols = out.computeIfAbsent(bare(ep.getTableName()), k -> new TreeSet<>());
-            for (String c : ep.getIdentifierColumnNames()) cols.add(bare(c));
+            // JOINED 상속(에러 모드 테이블)은 엔티티 하나가 테이블 여럿에 걸친다. 테이블마다 키 열을 넣고,
+            // 속성은 그 속성이 사는 테이블에 넣는다. 단일 테이블 엔티티는 테이블이 하나라 예전과 같다
+            for (int j = 0; j < ep.getTableSpan(); j++) {
+                Set<String> cols = out.computeIfAbsent(bare(ep.getTableName(j)), k -> new TreeSet<>());
+                for (String c : ep.getKeyColumns(j)) cols.add(bare(c));
+            }
             String[] props = ep.getPropertyNames();
             for (int i = 0; i < props.length; i++) {
+                String table = ep.getPropertyTableName(props[i]);
+                if (table == null) continue;
+                Set<String> cols = out.computeIfAbsent(bare(table), k -> new TreeSet<>());
                 for (String c : ep.getPropertyColumnNames(i)) {
                     if (c != null) cols.add(bare(c));
                 }

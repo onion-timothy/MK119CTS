@@ -75,5 +75,5 @@ public class Device {
 
     @OneToMany(mappedBy = "device", cascade = CascadeType.REMOVE)
     @JsonIgnore
-    private List<Error> errors;
+    private List<com.onionsoftware.mk119.commtestsuite.db.bean.error.DeviceError> errors;
 }

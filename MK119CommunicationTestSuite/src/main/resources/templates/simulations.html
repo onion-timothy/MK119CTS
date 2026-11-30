@@ -350,13 +350,14 @@
                         label: "<i class='fas fa-trash'></i> Delete simulation",
                         action: function (e, row) {
                             let id = row.getData().id;
-                            if (!confirm("Confirm to delete simulation '" + id + "'")) return;
-                            $.ajax({
-                                url: '/api/simulation/deleteSimulation/' + id,
-                                type: 'DELETE',
-                                contentType: 'application/json',
-                                success: function () { location.href = '/simulations?device=' + device_id; },
-                                error: function (r) { alert(r.status + r.responseText); }
+                            confirmSimulationDelete([id], "Confirm to delete simulation '" + id + "'", function () {
+                                $.ajax({
+                                    url: '/api/simulation/deleteSimulation/' + id,
+                                    type: 'DELETE',
+                                    contentType: 'application/json',
+                                    success: function () { location.href = '/simulations?device=' + device_id; },
+                                    error: function (r) { alert(r.status + r.responseText); }
+                                });
                             });
                         }
                     }
@@ -469,11 +470,30 @@
             footerContents.insertBefore(el, footerContents.firstChild);
         }
 
+        /**
+         * 시뮬레이션을 지우면 그것을 대상으로 한 SIMULATION·STATUS 에러도 함께 지워진다(SimulationService.deleteSimulation).
+         * 몇 개인지 세어 확인 창에 같이 적는다. 세지 못해도 확인은 받는다.
+         */
+        function confirmSimulationDelete(ids, question, proceed) {
+            let counts = ids.map(function (id) {
+                return $.getJSON('/api/errors', { simulation: id }).then(function (list) { return list.length; }, function () { return $.Deferred().resolve(0); });
+            });
+            $.when.apply($, counts).always(function () {
+                let n = 0;
+                for (let i = 0; i < arguments.length; i++) n += Number(arguments[i]) || 0;
+                let msg = question + (n > 0 ? '\n\n' + n + ' error(s) on these simulations will also be deleted.' : '');
+                if (confirm(msg)) proceed();
+            });
+        }
+
         function deleteSelectedSimulations() {
             let rows = simulationsTable.getSelectedRows();
             if (rows.length === 0) { alert('No simulations selected.'); return; }
-            if (!confirm('Delete ' + rows.length + ' simulation(s)?')) return;
             let ids = rows.map(r => r.getData().id);
+            confirmSimulationDelete(ids, 'Delete ' + rows.length + ' simulation(s)?', function () { deleteSimulationsNow(ids); });
+        }
+
+        function deleteSimulationsNow(ids) {
             let failures = [];
             let i = 0;
             let next = function () {

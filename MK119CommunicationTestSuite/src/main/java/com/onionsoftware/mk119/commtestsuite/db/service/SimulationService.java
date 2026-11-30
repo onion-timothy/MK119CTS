@@ -45,6 +45,11 @@ public class SimulationService {
     /** stopOnControl 의 시간 정지를 ServerData lock 으로 걸기 위해 필요하다. */
     private final IOServerInstances ioServerInstances;
 
+    /** 시뮬레이션을 지울 때 그것을 대상으로 한 값 에러를 함께 지운다. ErrorService → ErrorJobFactory → SimulationService 순환이라 lazy */
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private ErrorService errorService;
+
     /** Key: "deviceId_interval" (예: "5_3") */
     private final Map<String, GroupedSimulationJob> groupedJobs = new HashMap<>();
     /** Key: "deviceId_interval" */
@@ -231,6 +236,8 @@ public class SimulationService {
 
     public void deleteSimulation(Integer id) {
         Simulation simulation = selectSimulation(id);
+        // 이 시뮬레이션을 대상으로 한 SIMULATION·STATUS 에러가 남으면 FK 가 삭제를 막는다
+        errorService.deleteErrorsBySimulationId(id);
         simulationRepository.deleteById(id);
         stopSimulation(simulation);
         // 진행 상태는 stop 만으로는 지워지지 않는다 (update 시 리셋되면 안 되므로 의도적으로 분리됨)

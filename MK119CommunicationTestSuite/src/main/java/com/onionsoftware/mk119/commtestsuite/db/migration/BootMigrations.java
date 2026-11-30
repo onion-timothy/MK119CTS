@@ -62,11 +62,13 @@ public class BootMigrations {
     private final DataTypeMigration dataTypeMigration;
     private final TestPlanService testPlanService;
     private final SimulationService simulationService;
+    private final ErrorTableMigration errorTableMigration;
     private final TransactionTemplate tx;
 
     public BootMigrations(StartupReport report, SchemaInspector schemaInspector, SchemaCheck schemaCheck,
                           SqlServerUnicodeColumns unicodeColumns, DataTypeMigration dataTypeMigration,
                           TestPlanService testPlanService, SimulationService simulationService,
+                          ErrorTableMigration errorTableMigration,
                           PlatformTransactionManager transactionManager) {
         this.report = report;
         this.schemaInspector = schemaInspector;
@@ -75,6 +77,7 @@ public class BootMigrations {
         this.dataTypeMigration = dataTypeMigration;
         this.testPlanService = testPlanService;
         this.simulationService = simulationService;
+        this.errorTableMigration = errorTableMigration;
         this.tx = new TransactionTemplate(transactionManager);
     }
 
@@ -134,6 +137,19 @@ public class BootMigrations {
         run("EtherNet/IP simulation targets",
                 Arrays.asList("devices.protocol", "simulations.target", "simulations.policies"),
                 () -> Outcome.count(simulationService.migrateEthernetIpTargets(), "simulation target(s)"));
+
+        // 에러: 한 테이블에 모든 모드 칸 → 공통 errors + 모드 테이블(docs/ERROR_SCHEMA_REDESIGN.md §9).
+        // 옛 칸을 지워야 새 에러를 넣을 수 있다(옛 timeout·garbage_length 가 NOT NULL). 장비가 에러 스케줄을 걸기 전에 해야 한다
+        final DbKind dbKind = kind;
+        run("Error mode tables",
+                Arrays.asList("errors", "error_discard", "error_timeout", "error_garbage", "error_disconnect",
+                        "error_simulation", "error_status"),
+                () -> Outcome.count(errorTableMigration.moveRows(dbKind), "error(s) to the mode tables"));
+        run("Legacy error columns", Collections.singletonList("errors"),
+                () -> {
+                    int n = errorTableMigration.dropLegacyColumns(dbKind);
+                    return n == 0 ? Outcome.nothing() : Outcome.of(n, "Removed " + n + " old column(s) from errors.");
+                });
 
         report.finish();
         long failed = report.getSteps().stream().filter(s -> s.getStatus() == StartupReport.Status.FAILED).count();

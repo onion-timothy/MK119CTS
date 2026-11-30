@@ -3,7 +3,6 @@ package com.onionsoftware.mk119.commtestsuite.io.netty.handler;
 
 import org.slf4j.LoggerFactory;
 import com.ireasoning.protocol.snmp.*;
-import com.onionsoftware.mk119.commtestsuite.db.bean.Error;
 import com.onionsoftware.mk119.commtestsuite.db.bean.Simulation;
 import com.onionsoftware.mk119.commtestsuite.db.service.ErrorService;
 import com.onionsoftware.mk119.commtestsuite.db.service.SimulationService;

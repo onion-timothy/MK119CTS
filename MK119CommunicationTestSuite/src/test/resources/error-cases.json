@@ -1,0 +1,832 @@
+{
+  "_about": "에러 검사 사례. 기준은 에러 편집기다. row 는 REST 본문·엑셀 한 행 그대로이고, 양쪽이 같은 방식(ErrorForm.fromRow / CtsErrorRules.formFromRow)으로 폼으로 읽는다. expect 는 첫 문제의 문구(없으면 null). JUnit(ErrorValidatorTest)과 JXA(tools/check-error-rules.sh)가 같은 표를 돌린다.",
+  "cases": [
+    {
+      "name": "discard ok",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "DISCARD",
+        "durationSeconds": 30
+      },
+      "expect": null
+    },
+    {
+      "name": "mode lower case ok",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": " discard ",
+        "durationSeconds": 30
+      },
+      "expect": null
+    },
+    {
+      "name": "timeout ok",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "TIMEOUT",
+        "durationSeconds": 8,
+        "delaySeconds": 3
+      },
+      "expect": null
+    },
+    {
+      "name": "garbage ok, strings like excel",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "mode": "GARBAGE",
+        "frequency": "10",
+        "interval": "5",
+        "durationSeconds": "8",
+        "length": "36"
+      },
+      "expect": null
+    },
+    {
+      "name": "disconnect ok, disabled",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "DISCONNECT",
+        "durationSeconds": 10,
+        "enabled": 0
+      },
+      "expect": null
+    },
+    {
+      "name": "simulation ok by id",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "simulationId": 12,
+        "value": 99.5,
+        "holdSeconds": 10
+      },
+      "expect": null
+    },
+    {
+      "name": "simulation ok by name, hold empty",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "simulationName": "Pump",
+        "value": -1
+      },
+      "expect": null
+    },
+    {
+      "name": "missing mode",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "durationSeconds": 3
+      },
+      "expect": "Missing mode."
+    },
+    {
+      "name": "blank mode",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "  ",
+        "durationSeconds": 3
+      },
+      "expect": "Missing mode."
+    },
+    {
+      "name": "invalid mode",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "EXPLODE",
+        "durationSeconds": 3
+      },
+      "expect": "Invalid mode \"EXPLODE\"."
+    },
+    {
+      "name": "mode change",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "TIMEOUT",
+        "durationSeconds": 3,
+        "delaySeconds": 1
+      },
+      "expect": "The mode of an error cannot be changed.",
+      "existingMode": "DISCARD"
+    },
+    {
+      "name": "same mode on update",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "DISCARD",
+        "durationSeconds": 3
+      },
+      "expect": null,
+      "existingMode": "DISCARD"
+    },
+    {
+      "name": "frequency missing",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "mode": "DISCARD",
+        "interval": 5,
+        "durationSeconds": 3
+      },
+      "expect": "Frequency must be 0 to 100."
+    },
+    {
+      "name": "frequency 101",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 101,
+        "interval": 5,
+        "mode": "DISCARD",
+        "durationSeconds": 3
+      },
+      "expect": "Frequency must be 0 to 100."
+    },
+    {
+      "name": "frequency decimal",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10.5,
+        "interval": 5,
+        "mode": "DISCARD",
+        "durationSeconds": 3
+      },
+      "expect": "Frequency must be 0 to 100."
+    },
+    {
+      "name": "frequency not a number",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": "ten",
+        "interval": 5,
+        "mode": "DISCARD",
+        "durationSeconds": 3
+      },
+      "expect": "Frequency must be 0 to 100."
+    },
+    {
+      "name": "interval 0",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 0,
+        "mode": "DISCARD",
+        "durationSeconds": 3
+      },
+      "expect": "Interval must be 1 second or more."
+    },
+    {
+      "name": "interval missing",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "mode": "DISCARD",
+        "frequency": 10,
+        "durationSeconds": 3
+      },
+      "expect": "Interval must be 1 second or more."
+    },
+    {
+      "name": "enabled 2",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "DISCARD",
+        "enabled": 2,
+        "durationSeconds": 3
+      },
+      "expect": "Enabled must be 0 or 1."
+    },
+    {
+      "name": "extra field on discard",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "DISCARD",
+        "durationSeconds": 3,
+        "delaySeconds": 1
+      },
+      "expect": "Field \"delaySeconds\" does not apply to DISCARD errors."
+    },
+    {
+      "name": "extra simulation on timeout",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "TIMEOUT",
+        "durationSeconds": 3,
+        "delaySeconds": 1,
+        "simulationId": 12
+      },
+      "expect": "Field \"simulationId\" does not apply to TIMEOUT errors."
+    },
+    {
+      "name": "extra duration on simulation",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "durationSeconds": 3,
+        "simulationId": 12,
+        "value": 1
+      },
+      "expect": "Field \"durationSeconds\" does not apply to SIMULATION errors."
+    },
+    {
+      "name": "status code on simulation",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "simulationId": 12,
+        "value": 1,
+        "statusCode": "Bad_SensorFailure"
+      },
+      "expect": "Field \"statusCode\" does not apply to SIMULATION errors."
+    },
+    {
+      "name": "duration 0",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "DISCARD",
+        "durationSeconds": 0
+      },
+      "expect": "Duration must be 1 to 300 seconds."
+    },
+    {
+      "name": "duration 301",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "GARBAGE",
+        "durationSeconds": 301,
+        "length": 10
+      },
+      "expect": "Duration must be 1 to 300 seconds."
+    },
+    {
+      "name": "duration missing",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "DISCONNECT"
+      },
+      "expect": "Duration must be 1 to 300 seconds."
+    },
+    {
+      "name": "delay 11",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "TIMEOUT",
+        "durationSeconds": 5,
+        "delaySeconds": 11
+      },
+      "expect": "Delay must be 0 to 10 seconds."
+    },
+    {
+      "name": "delay missing",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "TIMEOUT",
+        "durationSeconds": 5
+      },
+      "expect": "Delay must be 0 to 10 seconds."
+    },
+    {
+      "name": "delay 0 ok",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "TIMEOUT",
+        "durationSeconds": 5,
+        "delaySeconds": 0
+      },
+      "expect": null
+    },
+    {
+      "name": "length 0",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "GARBAGE",
+        "durationSeconds": 5,
+        "length": 0
+      },
+      "expect": "Length must be 1 to 1024 bytes."
+    },
+    {
+      "name": "length 1025",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "GARBAGE",
+        "durationSeconds": 5,
+        "length": 1025
+      },
+      "expect": "Length must be 1 to 1024 bytes."
+    },
+    {
+      "name": "system error on DB device",
+      "protocol": "DB",
+      "simulations": {
+        "20": "row1"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "TIMEOUT",
+        "durationSeconds": 5,
+        "delaySeconds": 1
+      },
+      "expect": "DB devices support SIMULATION errors only."
+    },
+    {
+      "name": "simulation missing",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "value": 1
+      },
+      "expect": "Choose a simulation for the error."
+    },
+    {
+      "name": "simulation of another device",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "simulationId": 99,
+        "value": 1
+      },
+      "expect": "Simulation 99 does not belong to this device."
+    },
+    {
+      "name": "simulation id decimal",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "simulationId": 12.5,
+        "value": 1
+      },
+      "expect": "Simulation 12.5 does not belong to this device."
+    },
+    {
+      "name": "simulation name unknown",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "simulationName": "Nope",
+        "value": 1
+      },
+      "expect": "Simulation \"Nope\" does not exist on this device."
+    },
+    {
+      "name": "simulation value missing",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "simulationId": 12
+      },
+      "expect": "Error value must be a number."
+    },
+    {
+      "name": "simulation value text",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "simulationId": 12,
+        "value": "abc"
+      },
+      "expect": "Error value must be a number."
+    },
+    {
+      "name": "hold 61",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "simulationId": 12,
+        "value": 1,
+        "holdSeconds": 61
+      },
+      "expect": "Hold must be 0 to 60 seconds."
+    },
+    {
+      "name": "hold decimal",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "simulationId": 12,
+        "value": 1,
+        "holdSeconds": 1.5
+      },
+      "expect": "Hold must be 0 to 60 seconds."
+    },
+    {
+      "name": "DB simulation ok with hold 0",
+      "protocol": "DB",
+      "simulations": {
+        "20": "row1"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "simulationName": "row1",
+        "value": 5,
+        "holdSeconds": 0
+      },
+      "expect": null
+    },
+    {
+      "name": "DB simulation hold",
+      "protocol": "DB",
+      "simulations": {
+        "20": "row1"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "SIMULATION",
+        "simulationName": "row1",
+        "value": 5,
+        "holdSeconds": 5
+      },
+      "expect": "DB devices cannot hold a value. Set hold to 0."
+    },
+    {
+      "name": "status fields ok but not OPC UA",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationId": 12,
+        "holdSeconds": 10,
+        "statusCode": "Bad_SensorFailure"
+      },
+      "expect": "STATUS errors are for OPC UA devices only."
+    },
+    {
+      "name": "status with value, numeric code",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationId": 12,
+        "value": 3,
+        "holdSeconds": 10,
+        "statusCode": 1083179008
+      },
+      "expect": "STATUS errors are for OPC UA devices only."
+    },
+    {
+      "name": "status hold 0",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationId": 12,
+        "holdSeconds": 0,
+        "statusCode": "Good"
+      },
+      "expect": "Hold must be 1 to 60 seconds."
+    },
+    {
+      "name": "status hold missing",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationId": 12,
+        "statusCode": "Good"
+      },
+      "expect": "Hold must be 1 to 60 seconds."
+    },
+    {
+      "name": "status code missing",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationId": 12,
+        "holdSeconds": 5
+      },
+      "expect": "Choose a status code."
+    },
+    {
+      "name": "status code unknown name",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationId": 12,
+        "holdSeconds": 5,
+        "statusCode": "Bad_Whatever"
+      },
+      "expect": "Unknown status code \"Bad_Whatever\"."
+    },
+    {
+      "name": "status code unknown number",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationId": 12,
+        "holdSeconds": 5,
+        "statusCode": 12345
+      },
+      "expect": "Unknown status code 12345."
+    },
+    {
+      "name": "status value text",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationId": 12,
+        "value": "x",
+        "holdSeconds": 5,
+        "statusCode": "Good"
+      },
+      "expect": "Error value must be a number."
+    },
+    {
+      "name": "status on DB device",
+      "protocol": "DB",
+      "simulations": {
+        "20": "row1"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationName": "row1",
+        "holdSeconds": 5,
+        "statusCode": "Good"
+      },
+      "expect": "STATUS errors are for OPC UA devices only."
+    },
+    {
+      "name": "status code numeric text",
+      "protocol": "MODBUS",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationId": 12,
+        "holdSeconds": 5,
+        "statusCode": "7"
+      },
+      "expect": "Unknown status code \"7\"."
+    }
+  ]
+}

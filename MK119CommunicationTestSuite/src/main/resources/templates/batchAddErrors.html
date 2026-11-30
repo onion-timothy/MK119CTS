@@ -17,6 +17,8 @@
         .ed-mode-none { color: var(--tblr-secondary); font-size: .8rem; font-style: italic; }
     </style>
 
+    <!--/* 아래 스크립트가 읽을 때 곧바로 쓴다(MODES·COLUMNS) */-->
+    <script src="/js/cts-error-rules.js"></script>
     <script th:inline="javascript">
         /*<![CDATA[*/
         const DEVICE_ID   = /*[[${device.id}]]*/ 0;
@@ -24,34 +26,37 @@
         const DEVICE_PROTOCOL = /*[[${device.protocol}]]*/ '';
         const SESSION_KEY = 'batchAddErrors';
 
-        const MODES = ['DISCARD', 'TIMEOUT', 'GARBAGE', 'DISCONNECT', 'SIMULATION'];
-
         /** 각 모드가 실제로 하는 일. error_editor 의 MODE_INFO 와 같은 글이다 */
         const MODE_INFO = {
             DISCARD:    { name: 'Discard',
                           text: 'Drops the reply. The client gets no response, and the connection stays open.' },
             TIMEOUT:    { name: 'Timeout',
-                          text: 'Holds the reply for the timeout below, then sends it as usual.' },
+                          text: 'Holds the reply for the delay below, then sends it as usual.' },
             GARBAGE:    { name: 'Garbage',
                           text: 'Replaces the reply with random bytes.' },
             DISCONNECT: { name: 'Disconnect',
                           text: 'Drops the reply and closes the connection.' },
             SIMULATION: { name: 'Simulation',
-                          text: 'Overwrites one value simulation with the error value while the error is active.' },
+                          text: 'Writes the error value to one value simulation and holds it there. The simulation restores it at its next interval.' },
+            STATUS:     { name: 'Status',
+                          text: 'Like Simulation, and the node also reports the chosen status code while the value is held.' },
         };
+        /** 이 장비에서 고를 수 있는 모드. STATUS 는 노드 품질이 있는 프로토콜(OPC UA)만 */
+        const MODES = CtsErrorRules.MODES.filter(m => m !== 'STATUS' || CtsErrorRules.supportsStatus(DEVICE_PROTOCOL));
+
+        /** 엑셀 열 — 새 이름만 받는다(docs/ERROR_SCHEMA_REDESIGN.md §8). ErrorForm.COLUMNS 와 같다 */
+        const COLUMNS = ['mode', 'frequency', 'interval', 'enabled'].concat(CtsErrorRules.FIELDS.filter(f => f !== 'simulationId'));
 
         const FREQ_MIN = 0, FREQ_MAX = 100;
-        const INTERVAL_MIN = 1;
         const DURATION_MIN = 1, DURATION_MAX = 300;
-        const TIMEOUT_MIN = 0, TIMEOUT_MAX = 10;
-        const GARBAGE_MIN = 1, GARBAGE_MAX = 1024;
-        const STOP_MIN = 0, STOP_MAX = 60;
+        const DELAY_MIN = 0, DELAY_MAX = 10;
+        const LENGTH_MIN = 1, LENGTH_MAX = 1024;
+        const HOLD_MIN = 0, HOLD_MAX = 60;
 
         let errsTable;
-        // 각 행: {mode, frequency, interval, errorDuration, enabled,
-        //        timeout, garbageLength, simulationName, errorValue, simulation_stop, _rid, error}
+        // 각 행: 엑셀 열 그대로(COLUMNS) + _rid, error
         let errors = [];
-        let simulations = [];        // 이 device 의 Value Simulation 목록 (SIMULATION mode 참조)
+        let simulations = [];        // 이 device 의 Value Simulation 목록 (SIMULATION·STATUS 참조)
         let selectedRid = null;
         let ridSeq = 1;
 
@@ -60,7 +65,6 @@
         function selectedErr() { return errByRid(selectedRid); }
 
         // ── 검증 ───────────────────────────────────────────────
-        function blank(v) { return v === null || v === undefined || String(v).trim() === ''; }
         function num(v) {
             if (typeof v === 'number') return isFinite(v) ? v : null;
             if (typeof v === 'string' && v.trim() !== '' && isFinite(Number(v))) return Number(v);
@@ -72,56 +76,13 @@
             return Math.min(hi, Math.max(lo, Math.round(v)));
         }
 
-        /** 모드별 required 필드. 서버 검증(/api/error/batchValidate)과 같은 규칙.
-         *  에러마다 독립 스케줄로 자기 interval 마다 Bernoulli 시행 — 합계 100 캡은 두지 않는다. */
+        /** 검사는 서버(ErrorValidator)와 같은 cts-error-rules.js. 모르는 열은 먼저 알린다(서버도 같은 문구) */
         function validateRow(e) {
-            if (blank(e.mode)) return 'Missing mode.';
-            let mode = String(e.mode).toUpperCase();
-            if (MODES.indexOf(mode) < 0) return 'Invalid mode: ' + e.mode;
-
-            let f = num(e.frequency);
-            if (f === null) return 'frequency must be a number.';
-            if (f < 0 || f > 100) return 'frequency must be 0~100.';
-
-            let interval = num(e.interval);
-            if (interval === null) return 'interval must be a number.';
-            if (interval < INTERVAL_MIN) return 'interval must be >= ' + INTERVAL_MIN + '.';
-
-            // SIMULATION 모드는 자체 target 쓰기 제어로 동작 — errorDuration 미사용.
-            if (mode !== 'SIMULATION') {
-                let d = num(e.errorDuration);
-                if (d === null) return 'errorDuration must be a number.';
-                if (d < DURATION_MIN) return 'errorDuration must be >= ' + DURATION_MIN + '.';
-            }
-
-            if (mode === 'TIMEOUT') {
-                let t = num(e.timeout);
-                if (t === null) return 'TIMEOUT requires numeric timeout.';
-                if (t < TIMEOUT_MIN || t > TIMEOUT_MAX) {
-                    return 'timeout must be ' + TIMEOUT_MIN + '~' + TIMEOUT_MAX + '.';
-                }
-            } else if (mode === 'GARBAGE') {
-                let g = num(e.garbageLength);
-                if (g === null) return 'GARBAGE requires numeric garbageLength.';
-                if (g < GARBAGE_MIN || g > GARBAGE_MAX) {
-                    return 'garbageLength must be ' + GARBAGE_MIN + '~' + GARBAGE_MAX + '.';
-                }
-            } else if (mode === 'SIMULATION') {
-                if (blank(e.simulationName)) return 'SIMULATION requires simulationName.';
-                let sim = simulations.find(s => s.name === String(e.simulationName));
-                if (!sim) return "SIMULATION target '" + e.simulationName + "' not found on this device.";
-                if (num(e.errorValue) === null) return 'SIMULATION requires numeric errorValue.';
-                // simulation_stop 은 DB protocol 에선 쓰이지 않지만 그 외엔 숫자여야 한다
-                if (DEVICE_PROTOCOL !== 'DB') {
-                    let st = num(e.simulation_stop);
-                    if (st === null) return 'SIMULATION requires numeric simulation_stop.';
-                    if (st < STOP_MIN || st > STOP_MAX) {
-                        return 'simulation_stop must be ' + STOP_MIN + '~' + STOP_MAX + '.';
-                    }
-                }
-            }
-
-            return null;
+            let unknown = Object.keys(e).filter(k => k !== '_rid' && k !== 'error' && COLUMNS.indexOf(k) < 0);
+            if (unknown.length) return 'Unknown column "' + unknown[0] + '".';
+            let sims = {};
+            simulations.forEach(s => { sims[s.id] = s.name; });
+            return CtsErrorRules.validate(CtsErrorRules.formFromRow(e), { protocol: DEVICE_PROTOCOL, simulations: sims });
         }
 
         function validateAll() {
@@ -199,20 +160,23 @@
         }
 
         /** 슬라이더 id → 값 옆에 붙는 단위 (error_editor 와 같다) */
-        const SLIDERS = { d_freq: '%', d_duration: 's', d_timeout: 's', d_garbage: ' bytes', d_stop: 's' };
+        const SLIDERS = { d_freq: '%', d_duration: 's', d_delay: 's', d_length: ' bytes', d_hold: 's' };
+
+        function isValueMode(mode) { return mode === 'SIMULATION' || mode === 'STATUS'; }
 
         function renderDetail() {
             let e = selectedErr();
             let $f = $('#detailForm');
             if (!e) { $f.html('<div class="cts-empty">Select an error from the list.</div>'); return; }
 
-            let mode = String(e.mode || 'DISCARD').toUpperCase();
-            if (MODES.indexOf(mode) < 0) mode = 'DISCARD';
+            let mode = CtsErrorRules.modeOf(e.mode) || 'DISCARD';
+            let modeOpts = MODES.map(x => ({v: x, t: MODE_INFO[x].name}));
+            if (MODES.indexOf(mode) < 0) modeOpts.push({v: mode, t: MODE_INFO[mode].name + ' (not for this device)'});
             let frequency = clamp(num(e.frequency), FREQ_MIN, FREQ_MAX, 10);
-            let errorDuration = clamp(num(e.errorDuration), DURATION_MIN, DURATION_MAX, 30);
-            let timeout = clamp(num(e.timeout), TIMEOUT_MIN, TIMEOUT_MAX, 4);
-            let garbageLength = clamp(num(e.garbageLength), GARBAGE_MIN, GARBAGE_MAX, 36);
-            let simulation_stop = clamp(num(e.simulation_stop), STOP_MIN, STOP_MAX, 10);
+            let duration = clamp(num(e.durationSeconds), DURATION_MIN, DURATION_MAX, 30);
+            let delay = clamp(num(e.delaySeconds), DELAY_MIN, DELAY_MAX, 4);
+            let length = clamp(num(e.length), LENGTH_MIN, LENGTH_MAX, 36);
+            let hold = clamp(num(e.holdSeconds), HOLD_MIN, HOLD_MAX, 10);
 
             let simOpts = [{v: '', t: simulations.length ? 'Select a simulation' : 'No value simulation on this device'}]
                 .concat(simulations.map(s => ({v: s.name, t: s.name + ' (' + s.target + ')'})));
@@ -220,14 +184,16 @@
             if (e.simulationName && !simulations.some(s => s.name === e.simulationName)) {
                 simOpts.push({v: e.simulationName, t: e.simulationName + ' (not on this device)'});
             }
+            let statusOpts = CtsErrorRules.STATUS_CODES.map(s => ({v: s.name, t: s.name}));
+            let statusNow = e.statusCode === undefined || e.statusCode === null ? 'Bad_SensorFailure'
+                : (typeof e.statusCode === 'number' ? CtsErrorRules.statusName(e.statusCode) : String(e.statusCode));
 
             $f.html(''
                 + '<div id="detailAlert">' + detailAlertHtml(e) + '</div>'
                 + '<div class="row g-2 mb-3">'
-                +   '<div class="col-7">' + selectHtml('Error mode', 'd_mode',
-                        MODES.map(x => ({v: x, t: MODE_INFO[x].name})), mode) + '</div>'
+                +   '<div class="col-7">' + selectHtml('Error mode', 'd_mode', modeOpts, mode) + '</div>'
                 +   '<div class="col-5">' + selectHtml('Initial state', 'd_enabled',
-                        [{v: '1', t: 'Enabled'}, {v: '0', t: 'Disabled'}], String(e.enabled === 1 ? 1 : 0)) + '</div>'
+                        [{v: '1', t: 'Enabled'}, {v: '0', t: 'Disabled'}], String(Number(e.enabled) === 0 ? 0 : 1)) + '</div>'
                 + '</div>'
                 + sliderHtml('Frequency', 'd_freq', FREQ_MIN, FREQ_MAX, frequency, 'var(--tblr-green)',
                         'Chance the error fires on each check.', 'mb-3')
@@ -237,27 +203,28 @@
                 +   ' value="' + escapeAttr(e.interval) + '">'
                 +   '<small class="form-hint">Seconds between chance checks.</small>'
                 + '</div>'
-                + sliderHtml('Duration', 'd_duration', DURATION_MIN, DURATION_MAX, errorDuration, 'var(--tblr-red)',
+                + sliderHtml('Duration', 'd_duration', DURATION_MIN, DURATION_MAX, duration, 'var(--tblr-red)',
                         'Seconds the error lasts once it fires.', 'mb-1', 'd_duration_wrap')
 
                 // 고른 모드에만 딸린 것
                 + '<div class="detail-section" id="d_mode_name"></div>'
                 + '<div class="alert alert-secondary detail-alert" id="d_mode_note"></div>'
                 + '<div class="ed-mode-none" id="d_mode_empty">This mode has no settings of its own.</div>'
-                + sliderHtml('Timeout', 'd_timeout', TIMEOUT_MIN, TIMEOUT_MAX, timeout, 'var(--tblr-red)',
-                        'Seconds to hold the reply before sending it.', 'mb-1', 'd_timeout_wrap')
-                + sliderHtml('Garbage length', 'd_garbage', GARBAGE_MIN, GARBAGE_MAX, garbageLength, 'var(--tblr-blue)',
-                        'Random bytes sent in place of the reply.', 'mb-1', 'd_garbage_wrap')
+                + sliderHtml('Delay', 'd_delay', DELAY_MIN, DELAY_MAX, delay, 'var(--tblr-red)',
+                        'Seconds to hold the reply before sending it.', 'mb-1', 'd_delay_wrap')
+                + sliderHtml('Garbage length', 'd_length', LENGTH_MIN, LENGTH_MAX, length, 'var(--tblr-blue)',
+                        'Random bytes sent in place of the reply.', 'mb-1', 'd_length_wrap')
                 + '<div id="d_simulation_wrap">'
                 +   '<div class="mb-3">' + selectHtml('Value simulation', 'd_simname', simOpts, e.simulationName || '')
                 +     '<small class="form-hint">The simulation whose value gets overwritten.</small></div>'
                 +   '<div class="mb-3">'
-                +     '<label class="form-label" for="d_errorvalue">Error value</label>'
-                +     '<input id="d_errorvalue" type="text" class="form-control" value="' + escapeAttr(e.errorValue) + '"'
-                +     ' placeholder="Value written instead of the simulated one">'
+                +     '<label class="form-label" for="d_value">Error value</label>'
+                +     '<input id="d_value" type="text" class="form-control" value="' + escapeAttr(e.value) + '">'
                 +   '</div>'
-                +   sliderHtml('Stop simulation', 'd_stop', STOP_MIN, STOP_MAX, simulation_stop, 'var(--tblr-blue)',
-                        'Seconds the simulation stays frozen. 0 never stops it.', 'mb-1', 'd_stop_wrap')
+                +   '<div class="mb-3" id="d_status_wrap">' + selectHtml('Status code', 'd_status', statusOpts, statusNow)
+                +     '<small class="form-hint">Quality the node reports while the value is held.</small></div>'
+                +   sliderHtml('Hold', 'd_hold', HOLD_MIN, HOLD_MAX, hold, 'var(--tblr-blue)',
+                        'Seconds the value is held. The simulation restores it afterwards. 0 does not hold it.', 'mb-1', 'd_hold_wrap')
                 + '</div>'
             );
             $f.data('rid', e._rid);
@@ -270,18 +237,21 @@
 
         function applyModeVisibility() {
             let mode = $('#d_mode').val();
-            let isSimulation = mode === 'SIMULATION';
+            let isValue = isValueMode(mode);
 
             $('#d_mode_name').text(MODE_INFO[mode].name);
             $('#d_mode_note').text(MODE_INFO[mode].text);
-            // SIMULATION 은 값을 덮어쓰는 동안이 곧 지속 시간이라 Duration 이 따로 없다
-            $('#d_duration_wrap').toggle(!isSimulation);
+            // 값 에러는 잠그는 동안이 곧 지속 시간이라 Duration 이 따로 없다
+            $('#d_duration_wrap').toggle(!isValue);
             $('#d_mode_empty').toggle(mode === 'DISCARD' || mode === 'DISCONNECT');
-            $('#d_timeout_wrap').toggle(mode === 'TIMEOUT');
-            $('#d_garbage_wrap').toggle(mode === 'GARBAGE');
-            $('#d_simulation_wrap').toggle(isSimulation);
-            // DB 장비는 ServerData 없이 SQL 로 바로 쓰므로 멈춰 둘 대상이 없다
-            $('#d_stop_wrap').toggle(isSimulation && DEVICE_PROTOCOL !== 'DB');
+            $('#d_delay_wrap').toggle(mode === 'TIMEOUT');
+            $('#d_length_wrap').toggle(mode === 'GARBAGE');
+            $('#d_simulation_wrap').toggle(isValue);
+            $('#d_status_wrap').toggle(mode === 'STATUS');
+            $('#d_value').attr('placeholder', mode === 'STATUS'
+                ? 'Leave empty to keep the current value' : 'Value written instead of the simulated one');
+            // DB 장비는 ServerData 없이 SQL 로 바로 쓰므로 잡아 둘 대상이 없다
+            $('#d_hold_wrap').toggle(isValue && DEVICE_PROTOCOL !== 'DB');
         }
 
         function detailAlertHtml(e) {
@@ -299,41 +269,29 @@
             $a.html(detailAlertHtml(e));
         }
 
+        /** 상세 칸 → 행. 그 모드의 열만 남긴다(숨겨진 쪽 값이 본문에 섞이면 서버가 "does not apply" 로 막는다) */
         function applyDetail() {
             let e = errByRid($('#detailForm').data('rid'));
             if (!e) return;
-            e.mode = $('#d_mode').val();
+            let mode = $('#d_mode').val();
+            e.mode = mode;
             e.enabled = parseInt($('#d_enabled').val(), 10);
             e.frequency = CtsRange.get('d_freq');
             // 비우거나 숫자가 아니면 그대로 두어 검증이 잡게 한다
             let iv = $('#d_interval').val();
             e.interval = iv === '' ? null : Number(iv);
 
-            // Mode 에 해당하는 필드만 남긴다 (숨겨진 쪽 값이 payload 에 섞이지 않게)
-            let mode = e.mode;
-            if (mode === 'SIMULATION') {
-                delete e.errorDuration;
-                delete e.timeout;
-                delete e.garbageLength;
+            CtsErrorRules.FIELDS.forEach(f => { delete e[f]; });
+            if (isValueMode(mode)) {
                 e.simulationName = $('#d_simname').val() || null;
-                let v = $.trim($('#d_errorvalue').val());
-                e.errorValue = v === '' ? null : Number(v);
-                e.simulation_stop = CtsRange.get('d_stop');
+                let v = $.trim($('#d_value').val());
+                if (v !== '') e.value = isNaN(Number(v)) ? v : Number(v);
+                e.holdSeconds = DEVICE_PROTOCOL === 'DB' ? 0 : CtsRange.get('d_hold');
+                if (mode === 'STATUS') e.statusCode = $('#d_status').val();
             } else {
-                e.errorDuration = CtsRange.get('d_duration');
-                delete e.simulationName;
-                delete e.errorValue;
-                delete e.simulation_stop;
-                if (mode === 'TIMEOUT') {
-                    e.timeout = CtsRange.get('d_timeout');
-                    delete e.garbageLength;
-                } else if (mode === 'GARBAGE') {
-                    e.garbageLength = CtsRange.get('d_garbage');
-                    delete e.timeout;
-                } else {
-                    delete e.timeout;
-                    delete e.garbageLength;
-                }
+                e.durationSeconds = CtsRange.get('d_duration');
+                if (mode === 'TIMEOUT') e.delaySeconds = CtsRange.get('d_delay');
+                if (mode === 'GARBAGE') e.length = CtsRange.get('d_length');
             }
             revalidate();
         }
@@ -382,24 +340,19 @@
             }
         }
 
-        /** 템플릿 열 이름을 Error 모델 필드명으로 정규화한다. 숫자 열은 숫자로 캐스팅한다. */
+        /**
+         * 엑셀 한 행. 열 이름은 그대로 두고 빈 칸만 뺀다 — 수로 읽을 수 없는 값도 글자 그대로 두어 검사가 알리게 한다.
+         * mode 는 대문자로. enabled 가 비면 Enabled(1) — Simulation 쪽과 같은 UX
+         */
         function normalizeSheetRow(r) {
-            let out = {
-                mode: r.mode !== undefined ? String(r.mode).toUpperCase() : null,
-                frequency: num(r.frequency),
-                interval: num(r.interval),
-                errorDuration: num(r.errorDuration),
-                enabled: num(r.enabled),
-                timeout: num(r.timeout),
-                garbageLength: num(r.garbageLength),
-                simulationName: r.simulationName !== undefined && r.simulationName !== null
-                        && String(r.simulationName).trim() !== ''
-                        ? String(r.simulationName) : null,
-                errorValue: num(r.errorValue),
-                simulation_stop: num(r.simulation_stop)
-            };
-            // enabled 가 비어 있으면 Enabled(1) 를 기본으로 — Simulation 쪽과 동일 UX
-            if (out.enabled === null) out.enabled = 1;
+            let out = {};
+            Object.keys(r).forEach(function (k) {
+                let v = r[k];
+                if (v === null || v === undefined || String(v).trim() === '') return;
+                out[String(k).trim()] = typeof v === 'string' ? v.trim() : v;
+            });
+            if (out.mode !== undefined) out.mode = String(out.mode).toUpperCase();
+            if (out.enabled === undefined) out.enabled = 1;
             return out;
         }
 
@@ -455,7 +408,7 @@
             $('#registerBtn').prop('disabled', true);
             setBusy(true, 'Registering ' + errors.length + ' error(s)…');
             $.ajax({
-                url: '/api/error/batchInsert',
+                url: '/api/errors/batch',
                 type: 'POST',
                 contentType: 'application/json',
                 data: JSON.stringify({ deviceId: DEVICE_ID, errors: errors.map(stripRow) }),
@@ -470,7 +423,8 @@
                 },
                 error: function (xhr) {
                     setBusy(false);
-                    alert('Insert failed: ' + xhr.status + ' ' + xhr.responseText);
+                    let m = xhr.responseJSON && xhr.responseJSON.error;
+                    alert('Insert failed: ' + (m || (xhr.status + ' ' + xhr.responseText)));
                     $('#registerBtn').prop('disabled', false);
                 }
             });

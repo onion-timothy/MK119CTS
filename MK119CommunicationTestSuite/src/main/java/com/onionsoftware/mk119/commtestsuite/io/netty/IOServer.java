@@ -7,7 +7,7 @@ import ch.qos.logback.core.rolling.RollingFileAppender;
 import ch.qos.logback.core.rolling.SizeBasedTriggeringPolicy;
 import ch.qos.logback.core.util.FileSize;
 import com.onionsoftware.mk119.commtestsuite.db.bean.Device;
-import com.onionsoftware.mk119.commtestsuite.db.bean.Error;
+import com.onionsoftware.mk119.commtestsuite.db.bean.error.SystemError;
 import com.onionsoftware.mk119.commtestsuite.enums.ErrorMode;
 import com.onionsoftware.mk119.commtestsuite.enums.Transport;
 import com.onionsoftware.mk119.commtestsuite.io.netty.decoder.udp.MkUDPDecoder;
@@ -52,8 +52,6 @@ public class IOServer extends Thread {
     private List<ChannelInboundHandlerAdapter> decoders;
     private List<ChannelInboundHandlerAdapter> handlers;
 
-    private volatile List<Error> errors;
-
     @Autowired
     IOServerFactory ioServerFactory;
 
@@ -66,7 +64,7 @@ public class IOServer extends Thread {
 
     // ── 시스템 에러 플래그 ──
     /** 현재 활성화된 시스템 에러 (null이면 정상 상태) */
-    private volatile Error activeSystemError;
+    private volatile SystemError activeSystemError;
     /** 시스템 에러 만료 시각 (System.currentTimeMillis 기준) */
     private volatile long errorExpireTime;
 
@@ -91,7 +89,7 @@ public class IOServer extends Thread {
     /** TCP 서버 부트스트랩 (리바인드 시 재사용) */
     private ServerBootstrap serverBootstrap;
 
-    public IOServer(Device device, List<Error> errors) {
+    public IOServer(Device device) {
         this.device = device;
         this.setName(device.getName() + "[" + device.getHost() + ":" + device.getPort() + "(" + device.getTransport()
                 + ")]");
@@ -141,7 +139,6 @@ public class IOServer extends Thread {
             }
         }
 
-        this.errors = errors;
     }
 
     @Override
@@ -241,10 +238,11 @@ public class IOServer extends Thread {
     // ── 시스템 에러 관리 메서드 ──
 
     /**
-     * 시스템 에러를 활성화한다. 지정된 유지 시간 동안 해당 에러 동작이 유지된다.
+     * 시스템 에러를 활성화한다. 에러의 durationSeconds 동안 해당 에러 동작이 유지된다.
      * DISCONNECT 모드인 경우 포트를 언바인드하고 기존 연결을 모두 종료한다.
      */
-    public synchronized void activateSystemError(Error error, int durationSeconds) {
+    public synchronized void activateSystemError(SystemError error) {
+        int durationSeconds = error.getDurationSeconds();
         // 상태 전이 전에 현재 상태(NORMAL)의 경과 시간을 누적한다.
         flushStateDuration();
         this.activeSystemError = error;
@@ -269,7 +267,7 @@ public class IOServer extends Thread {
     /**
      * 현재 활성 시스템 에러를 조회한다. 만료 시 자동으로 해제하고 복구한다.
      */
-    public synchronized Error getActiveSystemError() {
+    public synchronized SystemError getActiveSystemError() {
         return activeSystemError;
     }
 
@@ -285,7 +283,7 @@ public class IOServer extends Thread {
      * DISCONNECT 모드였던 경우 포트를 재바인드한다.
      */
     public synchronized void deactivateSystemError() {
-        Error previous = activeSystemError;
+        SystemError previous = activeSystemError;
         if (previous == null) {
             return;
         }

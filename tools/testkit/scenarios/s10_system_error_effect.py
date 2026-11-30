@@ -102,7 +102,7 @@ def run(ctx):
     port = cts.PORT_BASE + 22
     did = _device(ctx, 'timeout', port)
     try:
-        cts.add_error(did, 'TIMEOUT', frequency=100, interval=1, duration=8, timeout=3)
+        cts.add_error(did, 'TIMEOUT', frequency=100, interval=1, duration=8, delay=3)
         slow = [0.0]
 
         def is_slow():
@@ -111,7 +111,7 @@ def run(ctx):
             return r is not None and dt >= 2.5
 
         ctx.given('같은 FC3 요청. TIMEOUT 에러를 건다: frequency=100%, interval=1초, '
-                  'duration=8초, timeout=3초. 응답을 버리지 않고 3초 늦춰 보낸다. '
+                  'duration=8초, delay=3초. 응답을 버리지 않고 3초 늦춰 보낸다. '
                   '클라이언트 읽기 타임아웃은 8초로 두고 최대 14초 폴링')
         ctx.check(until(is_slow, 14),
                   '응답이 오기는 하지만 지정한 3초만큼 늦게 온다 (2.5초 이상이면 통과). '
@@ -125,7 +125,7 @@ def run(ctx):
     did = _device(ctx, 'garbage', port)
     try:
         cts.add_error(did, 'GARBAGE', frequency=100, interval=1, duration=8,
-                      garbage_length=37)
+                      length=37)
         seen = [b'']
 
         def is_garbage():
@@ -135,7 +135,7 @@ def run(ctx):
             return r is not None and len(r) == 37
 
         ctx.given('같은 FC3 요청. GARBAGE 에러를 건다: frequency=100%, interval=1초, '
-                  'duration=8초, garbageLength=37. 정상 응답 대신 지정한 길이의 '
+                  'duration=8초, length=37. 정상 응답 대신 지정한 길이의 '
                   '임의 바이트를 보낸다. 최대 14초 폴링')
         ctx.check(until(is_garbage, 14),
                   '정상 응답(11바이트)이 아니라 지정한 37바이트가 돌아온다. '
@@ -168,9 +168,9 @@ def run(ctx):
 
         # 끄면 유지 시간을 기다리지 않고 그 자리에서 풀린다
         until(refused, 20)
-        cts.ok('/error/setEnabled/%d/0' % eid)
+        cts.set_error_enabled(eid, 0)
         ctx.given('다시 포트가 내려간 상태를 만든 뒤, duration 이 끝나기를 기다리지 않고 '
-                  'POST /api/error/setEnabled/{id}/0 으로 에러를 끈다')
+                  'PUT /api/errors/{id}/enabled {enabled: 0} 으로 에러를 끈다')
         ctx.check(until(lambda: not refused(), 6),
                   '유지 시간을 기다리지 않고 그 자리에서 포트가 열린다. '
                   '에러를 끄면 활성 상태도 함께 해제된다',

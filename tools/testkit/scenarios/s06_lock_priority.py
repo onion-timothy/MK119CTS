@@ -30,12 +30,11 @@ def run(ctx):
                   '사람의 잠금이 locks 에 올라온다', cts.locks(did))
 
         # 잠긴 동안 적중하도록 짧은 주기의 에러를 붙인다.
-        # simulation_stop 을 길게 줘서, 잘못 걸리면 해제 후에도 멈춰 있게 만든다.
+        # hold 를 상한(60초)으로 줘서, 잘못 걸리면 해제 후에도 멈춰 있게 만든다.
         eid = cts.add_error(did, 'SIMULATION', frequency=100, interval=4,
-                            simulation_id=sid, error_value=7777.0,
-                            simulation_stop=300)
+                            simulation_id=sid, value=7777.0, hold=60)
         ctx.given('잠긴 동안 적중하도록 SIMULATION 에러를 붙인다: frequency=100%, interval=4초, '
-                  'errorValue=7777, simulation_stop=300초. 7초 기다려 에러가 한 번 이상 판정되게 한다. '
+                  'value=7777, hold=60초. 7초 기다려 에러가 한 번 이상 판정되게 한다. '
                   '사람의 잠금과 에러가 같은 target 을 두고 부딪히는 상황이다')
         time.sleep(7)
         ctx.check(cts.holding(did, 60) == 55555,
@@ -44,13 +43,13 @@ def run(ctx):
                   '%s (기대 55555, 에러 값 7777 이면 실패)' % cts.holding(did, 60))
 
         # 에러를 지워 더 적중하지 못하게 한 뒤 잠금을 푼다
-        cts.ok('/error/deleteError/%d' % eid, 'DELETE')
+        cts.delete_error(eid)
         cts.write(did, '3_60', 55555, lock_seconds=0)
         ctx.given('에러를 지워 더 적중하지 못하게 한 뒤, lockSeconds=0 으로 사람의 잠금을 푼다. '
-                  '에러의 simulation_stop 이 300초라, 막힌 에러가 정지까지 걸었다면 '
+                  '에러의 hold 가 60초라, 막힌 에러가 정지까지 걸었다면 '
                   '여기서 잠금이 남아 있어야 한다')
         ctx.check(cts.locks(did) == [],
-                  '남은 잠금이 하나도 없다. 쓰기가 막힌 에러는 simulation_stop 도 걸지 못한다 — '
+                  '남은 잠금이 하나도 없다. 쓰기가 막힌 에러는 hold 도 걸지 못한다 — '
                   '막힌 에러를 "발생했다" 로 처리하면 장비가 영문 모를 정지에 빠진다',
                   cts.locks(did))
 

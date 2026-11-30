@@ -102,10 +102,9 @@ def run(ctx):
         err_sim = cts.add_simulation(did, 'err', '3_92',
                                      [cts.policy(kind='ACCUMULATE', rng=[800, 1])], interval=1)
         eid = cts.add_error(did, 'SIMULATION', frequency=100, interval=2,
-                            simulation_id=err_sim['id'], error_value=7777.0,
-                            simulation_stop=30)
+                            simulation_id=err_sim['id'], value=7777.0, hold=30)
         ctx.given('ACCUMULATE 주기 1초 → 3_92 에 SIMULATION 에러(frequency=100%, interval=2초, '
-                  'errorValue=7777, simulation_stop=30초)를 붙여 ERROR_SIMULATION 잠금을 건다. '
+                  'value=7777, hold=30초)를 붙여 ERROR_SIMULATION 잠금을 건다. '
                   '한 번 적중하면 에러를 지우고 FC6 으로 2222 를 쓴다')
         hit = False
         for _ in range(10):
@@ -113,7 +112,7 @@ def run(ctx):
             if '3_92' in cts.locks(did) and cts.holding(did, 92) == 7777:
                 hit = True
                 break
-        cts.ok('/error/deleteError/%d' % eid, 'DELETE')
+        cts.delete_error(eid)
         ctx.check(hit, '에러가 7777 을 쓰고 정지 잠금을 건다',
                   'value=%s, locks=%s' % (cts.holding(did, 92), cts.locks(did)))
         fc6(port, 92, 2222)

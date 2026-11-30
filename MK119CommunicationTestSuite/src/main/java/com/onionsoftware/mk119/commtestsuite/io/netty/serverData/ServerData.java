@@ -480,6 +480,55 @@ public abstract class ServerData {
         notifyLocksIfChanged();
     }
 
+    /**
+     * 이 Simulation 의 칸에 source 로 쓰면 lock 에 막히는지. 값을 쓰지 않고 잠그기만 하는 에러(STATUS 의 빈 값)가
+     * "쓸 수 있었다면" 을 판정할 때 쓴다.
+     */
+    public boolean isBlocked(Simulation simulation, ServerDataChangeSource source) {
+        List<SimulationPolicy> policies = simulation.getPolicies();
+        DataType dataType = (policies == null || policies.isEmpty()) ? null : policies.get(0).getData_type();
+        return isBlockedByLock(canonicalTarget(simulation.getTarget()), dataType, source);
+    }
+
+    // ── 노드 품질 (STATUS 에러) ────────────────────────────────────────
+    /**
+     * target 별로 걸린 품질(OPC UA StatusCode)과 만료 시각. 없거나 만료됐으면 Good(0) 이다.
+     * STATUS 에러가 잠금과 같은 시간 동안 건다. OPC UA 장비가 노드 값을 낼 때 읽는다.
+     */
+    private final Map<String, StatusEntry> statuses = new ConcurrentHashMap<>();
+
+    private static final class StatusEntry {
+        final long code;
+        final long until;
+
+        StatusEntry(long code, long until) {
+            this.code = code;
+            this.until = until;
+        }
+    }
+
+    /** target 에 seconds 동안 품질을 건다. Good(0) 이면 걸린 품질을 지운다 */
+    public void applyStatus(String target, long statusCode, int seconds) {
+        String key = canonicalTarget(target);
+        if (statusCode == 0 || seconds <= 0) {
+            statuses.remove(key);
+            return;
+        }
+        statuses.put(key, new StatusEntry(statusCode, System.currentTimeMillis() + seconds * 1000L));
+    }
+
+    /** target 의 지금 품질. 걸린 것이 없거나 만료됐으면 0(Good) */
+    public long statusCodeOf(String target) {
+        String key = canonicalTarget(target);
+        StatusEntry e = statuses.get(key);
+        if (e == null) return 0;
+        if (System.currentTimeMillis() >= e.until) {
+            statuses.remove(key, e);
+            return 0;
+        }
+        return e.code;
+    }
+
     /** 만료된 항목을 제외한 현재 lock 목록. */
     public Set<String> getLockedTargets() {
         long now = System.currentTimeMillis();

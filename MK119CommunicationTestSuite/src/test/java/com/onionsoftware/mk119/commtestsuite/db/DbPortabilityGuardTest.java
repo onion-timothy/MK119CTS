@@ -33,7 +33,8 @@ class DbPortabilityGuardTest {
     /** DB 하나 전용임을 알고 쓰는 파일 */
     private static final Set<String> DIALECT_FILES = new HashSet<>(Arrays.asList(
             "SqlServerUnicodeColumns.java",   // SQL Server 의 sys.* 를 읽고 nvarchar 로 바꾼다
-            "CtsSqlServerDialect.java"));     // SQL Server 방언
+            "CtsSqlServerDialect.java",       // SQL Server 방언
+            "ErrorTableMigration.java"));     // 옛 errors 칸 지우기(FK·기본값 제약, 예약어 interval)
 
     private static final Pattern STRING_LITERAL = Pattern.compile("\"((?:\\\\.|[^\"\\\\])*)\"");
     private static final Pattern COLUMN_NAME_QUOTED = Pattern.compile("@Column\\s*\\(\\s*name\\s*=\\s*\"`[A-Za-z_]+`\"");

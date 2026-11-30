@@ -57,25 +57,28 @@
         /*<![CDATA[*/
         let device;
         let error;
-        const MODES = ['DISCARD', 'TIMEOUT', 'GARBAGE', 'DISCONNECT', 'SIMULATION'];
+        /** 이 장비의 시뮬레이션 id → 이름. 검사(CtsErrorRules)가 쓴다 */
+        let simulations = {};
 
-        /** 각 모드가 실제로 하는 일 (io/netty/handler/MkHandler.channelRead 와 같은 내용). */
+        /** 각 모드가 실제로 하는 일 (io/netty/handler/MkHandler.transmit, simulation/ValueErrorJob 과 같은 내용). */
         const MODE_INFO = {
-            0: { name: 'Discard',
+            DISCARD: { name: 'Discard',
                  text: 'Drops the reply. The client gets no response, and the connection stays open.' },
-            1: { name: 'Timeout',
-                 text: 'Holds the reply for the timeout below, then sends it as usual.' },
-            2: { name: 'Garbage',
+            TIMEOUT: { name: 'Timeout',
+                 text: 'Holds the reply for the delay below, then sends it as usual.' },
+            GARBAGE: { name: 'Garbage',
                  text: 'Replaces the reply with random bytes.' },
-            3: { name: 'Disconnect',
+            DISCONNECT: { name: 'Disconnect',
                  text: 'Drops the reply and closes the connection.' },
-            4: { name: 'Simulation',
-                 text: 'Overwrites one value simulation with the error value while the error is active.' },
+            SIMULATION: { name: 'Simulation',
+                 text: 'Writes the error value to one value simulation and holds it there. The simulation restores it at its next interval.' },
+            STATUS: { name: 'Status',
+                 text: 'Like Simulation, and the node also reports the chosen status code while the value is held.' },
         };
 
         const MODE_COLOR = {
             DISCARD: 'var(--tblr-gray-600)', TIMEOUT: 'var(--tblr-orange)', GARBAGE: 'var(--tblr-purple)',
-            DISCONNECT: 'var(--tblr-red)', SIMULATION: 'var(--tblr-blue)',
+            DISCONNECT: 'var(--tblr-red)', SIMULATION: 'var(--tblr-blue)', STATUS: 'var(--tblr-teal)',
         };
 
         function esc(s) {
@@ -86,14 +89,15 @@
         /** 한 Error 의 두 번째 줄 — 그 모드에서만 의미 있는 값들. */
         function errorDetail(e) {
             const bits = ['every ' + e.interval + 's'];
-            if (e.mode === 'SIMULATION') {
-                const name = e.simulation ? e.simulation.name : '(deleted simulation)';
-                bits.push('sets “' + esc(name) + '” to ' + e.errorValue);
-                if (e.simulation_stop) bits.push('stops it ' + e.simulation_stop + 's');
+            if (e.mode === 'SIMULATION' || e.mode === 'STATUS') {
+                const name = e.simulationName || '(deleted simulation)';
+                bits.push(e.value == null ? 'holds “' + esc(name) + '”' : 'sets “' + esc(name) + '” to ' + e.value);
+                if (e.holdSeconds) bits.push('holds it ' + e.holdSeconds + 's');
+                if (e.mode === 'STATUS') bits.push(esc(e.statusName || e.statusCode));
             } else {
-                bits.push('lasts ' + e.errorDuration + 's');
-                if (e.mode === 'TIMEOUT') bits.push('holds ' + e.timeout + 's');
-                if (e.mode === 'GARBAGE') bits.push(e.garbageLength + ' bytes');
+                bits.push('lasts ' + e.durationSeconds + 's');
+                if (e.mode === 'TIMEOUT') bits.push('delays ' + e.delaySeconds + 's');
+                if (e.mode === 'GARBAGE') bits.push(e.length + ' bytes');
             }
             return bits.join(' · ');
         }
@@ -124,19 +128,30 @@
             }).join('');
         }
 
+        function isValueMode(mode) {
+            return mode === 'SIMULATION' || mode === 'STATUS';
+        }
+
         document.addEventListener('DOMContentLoaded', function () {
             device = [[${device}]];
-            error = [[${simulation}]] == null ? undefined : [[${simulation}]];
+            error = [[${error}]] == null ? undefined : [[${error}]];
 
             CtsRange.bindAll({
-                'frequency': '%', 'timeout': 's', 'garbage-length': ' bytes',
-                'simulation-stop': 's', 'error-duration': 's',
+                'frequency': '%', 'delay': 's', 'garbage-length': ' bytes',
+                'hold': 's', 'error-duration': 's',
             });
 
             $('#pageSubtitle').text(device.name + ' · ' + device.protocol);
 
+            // STATUS 는 노드 품질이 있는 프로토콜(OPC UA)에서만 고른다
+            if (!CtsErrorRules.supportsStatus(device.protocol)) $('#errorMode option[value="STATUS"]').remove();
+            const statusSelect = $('#statusCode');
+            CtsErrorRules.STATUS_CODES.forEach(function (s) {
+                statusSelect.append($('<option>', { value: s.code, text: s.name }));
+            });
+
             // 현황은 곁다리다. 못 받아 와도 입력은 멀쩡해야 한다
-            $.getJSON('/api/error/errors/' + device.id)
+            $.getJSON('/api/errors', { device: device.id })
                 .done(renderErrors)
                 .fail(function () {
                     $('#error-list').html('<div class="cts-empty is-bad">Could not load the errors on this device.</div>');
@@ -144,36 +159,31 @@
 
             if (!error) {
                 $('#pageTitle').text('New error simulation');
-                displayForms('0');
+                displayForms('DISCARD');
             } else {
                 $('#pageTitle').text('Edit error simulation');
                 // 모드는 저장 뒤에 바꿀 수 없다. 모드마다 딸린 값이 다르기 때문이다
                 const $mode = $('#errorMode');
-                $mode.prop('disabled', true);
-
-                const modeIndex = MODES.indexOf(error.mode);
-                displayForms(modeIndex);
-                $mode.val(modeIndex);
+                if (!$mode.find('option[value="' + error.mode + '"]').length) {
+                    $mode.append($('<option>', { value: error.mode, text: MODE_INFO[error.mode].name }));
+                }
+                $mode.val(error.mode).prop('disabled', true);
+                displayForms(error.mode);
 
                 $('#enabled').val(error.enabled);
                 CtsRange.set('frequency', error.frequency);
                 $('#error-interval').val(error.interval || 10);
-                if (modeIndex === 1) {
-                    CtsRange.set('timeout', error.timeout);
-                } else if (modeIndex === 2) {
-                    CtsRange.set('garbage-length', error.garbageLength);
-                } else if (modeIndex === 4) {
+                if (error.mode === 'TIMEOUT') CtsRange.set('delay', error.delaySeconds);
+                if (error.mode === 'GARBAGE') CtsRange.set('garbage-length', error.length);
+                if (isValueMode(error.mode)) {
                     // #simulation 의 선택은 목록을 받아온 뒤 displayForms 가 되살린다
-                    $('#value').val(error.errorValue);
-                    CtsRange.set('simulation-stop', error.simulation_stop);
-                }
-                if (modeIndex !== 4) {
-                    CtsRange.set('error-duration', error.errorDuration || 30);
+                    $('#value').val(error.value == null ? '' : error.value);
+                    CtsRange.set('hold', error.holdSeconds);
+                    if (error.mode === 'STATUS') statusSelect.val(error.statusCode);
+                } else {
+                    CtsRange.set('error-duration', error.durationSeconds || 30);
                 }
             }
-
-            // 과거엔 트랜잭션당 하나의 에러만 추첨됐어서 frequency 합을 100% 로 캡했지만,
-            // 지금은 각 에러가 자기 interval 로 독립 스케줄링된다. 합계 제한은 더 이상 의미가 없다.
         });
 
         function cancelEdit() {
@@ -182,89 +192,95 @@
 
         function complain(message, selector) {
             alert(message);
-            const el = $(selector).get(0);
+            const el = selector ? $(selector).get(0) : null;
             if (el) { el.focus(); el.scrollIntoView({ block: 'center' }); }
             return false;
         }
 
+        /** 화면 칸 → 보낼 본문. 그 모드의 칸만 싣는다 */
+        function formOfScreen() {
+            const mode = $('#errorMode').val();
+            const body = {
+                mode: mode,
+                frequency: CtsRange.get('frequency'),
+                interval: Number($('#error-interval').val()),
+                enabled: Number($('#enabled').val()),
+            };
+            if (isValueMode(mode)) {
+                const sim = $('#simulation').val();
+                if (sim != null) body.simulationId = Number(sim);
+                const v = $('#value').val().trim();
+                // 수가 아니면 글자 그대로 보내 검사가 알리게 한다. STATUS 는 비우면 지금 값을 잠근다
+                if (v !== '') body.value = isNaN(Number(v)) ? v : Number(v);
+                if (mode === 'SIMULATION' && device.protocol === 'DB') body.holdSeconds = 0;
+                else body.holdSeconds = CtsRange.get('hold');
+                if (mode === 'STATUS') body.statusCode = Number($('#statusCode').val());
+            } else {
+                body.durationSeconds = CtsRange.get('error-duration');
+                if (mode === 'TIMEOUT') body.delaySeconds = CtsRange.get('delay');
+                if (mode === 'GARBAGE') body.length = CtsRange.get('garbage-length');
+            }
+            return body;
+        }
+
         function doSubmit() {
-            const mode = parseInt($('#errorMode').val());
-
-            if (mode === 4) {
-                if ($('#simulation').val() == null) {
-                    return complain('This device has no value simulation to make an error on.', '#simulation');
-                }
-                if ($('#value').val().trim() === '' || isNaN(Number($('#value').val()))) {
-                    return complain('Error value must be a number.', '#value');
-                }
+            const body = formOfScreen();
+            const problem = CtsErrorRules.validate(CtsErrorRules.formFromRow(body),
+                { protocol: device.protocol, simulations: simulations, existingMode: error ? error.mode : null });
+            if (problem) {
+                if (/simulation/i.test(problem)) return complain(problem, '#simulation');
+                if (/value/i.test(problem)) return complain(problem, '#value');
+                if (/Interval/.test(problem)) return complain(problem, '#error-interval');
+                return complain(problem);
             }
-            const interval = parseInt($('#error-interval').val(), 10);
-            if (!interval || interval < 1) {
-                return complain('Interval must be 1 second or more.', '#error-interval');
-            }
-
-            const _error = {};
-            _error.device = device;
-            _error.frequency = CtsRange.get('frequency');
-            _error.mode = mode;
-            _error.enabled = $('#enabled').val();
-
-            if (mode === 1) {
-                _error.timeout = CtsRange.get('timeout');
-            } else if (mode === 2) {
-                _error.garbageLength = CtsRange.get('garbage-length');
-            } else if (mode === 4) {
-                _error.simulation = { id: parseInt($('#simulation').val()) };
-                _error.errorValue = parseFloat($('#value').val());
-                _error.simulation_stop = CtsRange.get('simulation-stop');
-            }
-
-            // 1초 미만이면 ErrorService.startErrorSchedule 이 스케줄을 걸지 않고 조용히 넘어간다
-            _error.interval = Math.max(1, interval);
-            if (mode !== 4) {
-                _error.errorDuration = CtsRange.get('error-duration');
-            }
-
-            _error.id = error ? error.id : null;
+            if (!error) body.deviceId = device.id;
 
             $.ajax({
-                url: error ? '/api/error/updateError' : '/api/error/addError',
-                type: error ? 'POST' : 'PUT',
+                url: error ? '/api/errors/' + error.id : '/api/errors',
+                type: error ? 'PUT' : 'POST',
                 contentType: 'application/json',
-                data: JSON.stringify(_error),
+                data: JSON.stringify(body),
                 success: function () {
                     location.href = '/errors?device=' + device.id;
                 },
                 error: function (request) {
-                    alert(request.status + request.responseText);
+                    const msg = request.responseJSON && request.responseJSON.error;
+                    alert(msg || (request.status + ' ' + request.responseText));
                 }
             });
         }
 
-        function displayForms(value) {
-            const mode = parseInt(value);
-            const info = MODE_INFO[mode] || MODE_INFO[0];
+        function displayForms(mode) {
+            const info = MODE_INFO[mode] || MODE_INFO.DISCARD;
 
             $('#modeName').text(info.name);
             $('#modeNote').text(info.text);
 
-            $('#timeout-group').toggle(mode === 1);
-            $('#garbage-length-group').toggle(mode === 2);
-            $('#simulation-group').toggle(mode === 4);
-            // SIMULATION 은 값을 덮어쓰는 동안이 곧 지속 시간이라 Duration 이 따로 없다
-            $('#duration-group').toggle(mode !== 4);
+            $('#delay-group').toggle(mode === 'TIMEOUT');
+            $('#garbage-length-group').toggle(mode === 'GARBAGE');
+            $('#simulation-group').toggle(isValueMode(mode));
+            $('#status-group').toggle(mode === 'STATUS');
+            // 값 에러는 잠그는 동안이 곧 지속 시간이라 Duration 이 따로 없다
+            $('#duration-group').toggle(!isValueMode(mode));
             // 설정이 없는 모드에서는 오른쪽이 비어 보이지 않게 그렇다고 적는다
-            $('#modeEmpty').toggle(mode === 0 || mode === 3);
+            $('#modeEmpty').toggle(mode === 'DISCARD' || mode === 'DISCONNECT');
 
-            if (mode !== 4) return;
+            if (!isValueMode(mode)) return;
 
-            // Simulation stop 은 target 을 쓰기 보호해서 멈춘다. DB 장비는 ServerData 없이
+            // Hold 는 target 을 쓰기 보호해서 멈춘다. DB 장비는 ServerData 없이
             // SQL 로 바로 쓰므로 걸 대상이 없다 — 입력칸을 보여 주지 않는다.
-            $('#simulation-stop-group').toggle(device.protocol !== 'DB');
+            $('#hold-group').toggle(device.protocol !== 'DB');
+            // STATUS 는 잠그는 동안 품질을 내므로 0 초가 없다
+            $('#hold').attr('min', mode === 'STATUS' ? 1 : 0);
+            if (mode === 'STATUS' && CtsRange.get('hold') < 1) CtsRange.set('hold', 10);
+            $('#value').attr('placeholder', mode === 'STATUS'
+                ? 'Leave empty to keep the current value' : 'Value written instead of the simulated one');
 
             const $select = $('#simulation').empty();
             $.getJSON('/api/simulation/simulations/' + device.id).done(function (data) {
+                simulations = {};
                 data.forEach(function (simulation) {
+                    simulations[simulation.id] = simulation.name;
                     $select.append($('<option>', {
                         value: simulation.id,
                         text: simulation.name + ' (' + simulation.target + ')'
@@ -274,7 +290,7 @@
                     $select.append($('<option>', { text: 'No value simulation on this device', disabled: true }));
                 }
                 // 편집 중이면 저장된 선택을 되살린다 — 목록이 늦게 와도 덮이지 않게 여기서 맞춘다
-                if (error && error.simulation) $select.val(error.simulation.id);
+                if (error && error.simulationId) $select.val(error.simulationId);
             });
         }
         /*]]>*/
@@ -309,11 +325,12 @@
                                         <label class="form-label" for="errorMode">Error mode</label>
                                         <select class="form-select" id="errorMode"
                                                 onchange="displayForms(this.value)">
-                                            <option value="0">Discard</option>
-                                            <option value="1">Timeout</option>
-                                            <option value="2">Garbage</option>
-                                            <option value="3">Disconnect</option>
-                                            <option value="4">Simulation</option>
+                                            <option value="DISCARD">Discard</option>
+                                            <option value="TIMEOUT">Timeout</option>
+                                            <option value="GARBAGE">Garbage</option>
+                                            <option value="DISCONNECT">Disconnect</option>
+                                            <option value="SIMULATION">Simulation</option>
+                                            <option value="STATUS">Status</option>
                                         </select>
                                         <small class="form-hint">Cannot be changed after saving.</small>
                                     </div>
@@ -370,13 +387,13 @@
 
                                 <div class="ed-mode-none" id="modeEmpty">This mode has no settings of its own.</div>
 
-                                <div class="mb-1" id="timeout-group">
+                                <div class="mb-1" id="delay-group">
                                     <div class="cts-slider-row">
-                                        <label class="form-label" for="timeout">Timeout</label>
-                                        <span class="cts-slider-val" id="timeout-val"
+                                        <label class="form-label" for="delay">Delay</label>
+                                        <span class="cts-slider-val" id="delay-val"
                                               style="--c: var(--tblr-red)"></span>
                                     </div>
-                                    <input type="range" class="cts-range" id="timeout"
+                                    <input type="range" class="cts-range" id="delay"
                                            min="0" max="10" step="1" value="4"
                                            style="--c: var(--tblr-red)">
                                     <small class="form-hint">Seconds to hold the reply before sending it.</small>
@@ -405,16 +422,21 @@
                                         <input id="value" type="text" class="form-control"
                                                placeholder="Value written instead of the simulated one">
                                     </div>
-                                    <div class="mb-1" id="simulation-stop-group">
+                                    <div class="mb-3" id="status-group">
+                                        <label class="form-label" for="statusCode">Status code</label>
+                                        <select class="form-select" id="statusCode"></select>
+                                        <small class="form-hint">Quality the node reports while the value is held.</small>
+                                    </div>
+                                    <div class="mb-1" id="hold-group">
                                         <div class="cts-slider-row">
-                                            <label class="form-label" for="simulation-stop">Stop simulation</label>
-                                            <span class="cts-slider-val" id="simulation-stop-val"
+                                            <label class="form-label" for="hold">Hold</label>
+                                            <span class="cts-slider-val" id="hold-val"
                                                   style="--c: var(--tblr-blue)"></span>
                                         </div>
-                                        <input type="range" class="cts-range" id="simulation-stop"
+                                        <input type="range" class="cts-range" id="hold"
                                                min="0" max="60" step="1" value="10"
                                                style="--c: var(--tblr-blue)">
-                                        <small class="form-hint">Seconds the simulation stays frozen. 0 never stops it.</small>
+                                        <small class="form-hint">Seconds the value is held. The simulation restores it afterwards. 0 does not hold it.</small>
                                     </div>
                                 </div>
                             </div>
@@ -437,5 +459,6 @@
 
 <th:block th:replace="~{fragments/tabler :: scripts}"></th:block>
 <script src="/js/cts-range.js"></script>
+<script src="/js/cts-error-rules.js"></script>
 </body>
 </html>

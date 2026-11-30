@@ -181,10 +181,12 @@
                     {title: 'Frequency(%)', field: 'frequency', kind: 'number'},
                     {title: 'Interval', field: 'interval', kind: 'number'},
                     {
-                        title: 'Duration', field: 'errorDuration', kind: 'number',
+                        title: 'Duration', field: 'durationSeconds', kind: 'number',
                         formatter: function (cell) {
-                            // SIMULATION 모드는 지속 상태가 아니라 tick 기반이라 duration 개념 없음
-                            return cell.getRow().getData().mode === 'SIMULATION' ? '' : cell.getValue();
+                            // 값 에러(SIMULATION·STATUS)는 시스템 에러의 지속 시간이 없다. Hold 를 보인다
+                            let d = cell.getRow().getData();
+                            if (d.mode === 'SIMULATION' || d.mode === 'STATUS') return d.holdSeconds ? 'hold ' + d.holdSeconds : '';
+                            return cell.getValue();
                         }
                     },
                     {
@@ -218,9 +220,8 @@
                             let id = row.getData().id;
                             if (!confirm("Confirm to delete simulation '" + id + "'")) return;
                             $.ajax({
-                                url: '/api/error/deleteError/' + id,
+                                url: '/api/errors/' + id,
                                 type: 'DELETE',
-                                contentType: 'application/json',
                                 success: function () { location.href = '/errors?device=' + device_id; },
                                 error: function (r) { alert(r.status + r.responseText); }
                             });
@@ -319,9 +320,8 @@
                 }
                 let id = ids[i];
                 $.ajax({
-                    url: '/api/error/deleteError/' + id,
+                    url: '/api/errors/' + id,
                     type: 'DELETE',
-                    contentType: 'application/json',
                     error: function (r) { failures.push(id + ' (' + r.status + ')'); },
                     complete: function () { i++; next(); }
                 });
@@ -344,9 +344,10 @@
                 }
                 let it = items[i];
                 $.ajax({
-                    url: '/api/error/setEnabled/' + it.id + '/' + (it.enabled === 1 ? 0 : 1),
-                    type: 'POST',
+                    url: '/api/errors/' + it.id + '/enabled',
+                    type: 'PUT',
                     contentType: 'application/json',
+                    data: JSON.stringify({ enabled: it.enabled === 1 ? 0 : 1 }),
                     error: function (r) { failures.push(it.id + ' (' + r.status + ')'); },
                     complete: function () { i++; next(); }
                 });
@@ -363,7 +364,8 @@
                 .map(function (d) {
                     return { id: d.id, name: d.name, group: (d.group && d.group.name) ? d.group.name : '' };
                 });
-            bootstrap.Modal.getOrCreateInstance(document.getElementById('simulationCopyModal')).show();
+            // tabler.min.js 는 window.bootstrap 을 내보내지 않는다. 다른 화면처럼 CtsModal 로 연다(js/cts-modal.js)
+            CtsModal.show('#simulationCopyModal');
         }
 
         function initDeployTargetsTable() {
@@ -409,7 +411,7 @@
             }
 
             $.ajax({
-                url: '/api/error/errors/' + id,
+                url: '/api/errors?device=' + id,
                 type: 'GET',
                 success: function (data) {
                     currentErrors = data;
@@ -422,9 +424,10 @@
         function toggleError(id, enabled) {
             if (confirm((enabled === 1 ? 'Disable' : 'Enable') + " simulation '" + id + "'?")) {
                 $.ajax({
-                    url: '/api/error/setEnabled/' + id + '/' + (enabled === 1 ? 0 : 1),
-                    type: 'POST',
+                    url: '/api/errors/' + id + '/enabled',
+                    type: 'PUT',
                     contentType: 'application/json',
+                    data: JSON.stringify({ enabled: enabled === 1 ? 0 : 1 }),
                     success: function () {
                         location.href = '/errors?device=' + device_id;
                     },
@@ -441,11 +444,11 @@
         //  서로 상호 간섭한다. 아래의 Monte-Carlo 로 ErrorJob 의 실 동작을 그대로 모사한다:
         //    - 각 에러는 자기 interval I 로 periodic tick (첫 tick 만 JitteredTrigger 와 동일 범위에서 지터).
         //    - tick 시각에 시스템 busy 면 skip, idle 이면 Bernoulli(p=freq/100).
-        //    - 성공하면 D 초간 busy 로 고정 (D = errorDuration, 서버 fallback 30).
+        //    - 성공하면 D 초간 busy 로 고정 (D = durationSeconds).
         //  Lost-call 폐형(ρ_i/(1+Σρ))보다 ~2~3%p 더 정확 (관측과의 실측 비교 결과).
         function computeOccupancy(errors, windowSec) {
             let sys = (errors || []).filter(function (e) {
-                return e.enabled === 1 && e.mode !== 'SIMULATION';
+                return e.enabled === 1 && e.mode !== 'SIMULATION' && e.mode !== 'STATUS';
             });
             // 같은 모드의 에러는 하나의 조각으로 묶는다. 각각은 독립 스케줄이므로
             // "같은 모드로 설정된 에러 N개" 로 그대로 시뮬에 투입된다 (duty 를 임의 합산하지 않는다).
@@ -454,7 +457,7 @@
                     mode: e.mode,
                     p: Math.max(0, Math.min(100, Number(e.frequency) || 0)) / 100,
                     I: Math.max(1, Number(e.interval) || 1),
-                    D: (Number(e.errorDuration) > 0) ? Number(e.errorDuration) : 30
+                    D: (Number(e.durationSeconds) > 0) ? Number(e.durationSeconds) : 30
                 };
             });
 
@@ -806,7 +809,7 @@
                 return;
             }
             $.ajax({
-                url: '/api/error/stats/' + device_id,
+                url: '/api/errors/stats?device=' + device_id,
                 type: 'GET',
                 success: function (stats) {
                     renderActualFromStats(host, stats);
@@ -878,25 +881,26 @@
         }
 
         function generateTemplate() {
-            // 템플릿 헤더는 error_editor 가 쓰는 필드와 Error 모델에 맞춘다.
-            // mode 별로 쓰이는 열이 다르다 — 사용되지 않는 열은 비워 둔다.
+            // 템플릿 열은 일괄 등록이 받는 열(새 이름)과 같다 — docs/ERROR_SCHEMA_REDESIGN.md §8.
+            // mode 별로 쓰이는 열이 다르다 — 그 모드에 없는 열은 비워 둔다.
             const headers = [
-                'mode', 'frequency', 'interval', 'errorDuration', 'enabled',
-                'timeout', 'garbageLength',
-                'simulationName', 'errorValue', 'simulation_stop'
+                'mode', 'frequency', 'interval', 'enabled', 'durationSeconds',
+                'delaySeconds', 'length',
+                'simulationName', 'value', 'holdSeconds', 'statusCode'
             ];
             let rows = (currentErrors || []).map(function (e) {
                 return {
                     mode: e.mode,
                     frequency: e.frequency,
                     interval: e.interval,
-                    errorDuration: e.mode === 'SIMULATION' ? null : e.errorDuration,
                     enabled: e.enabled,
-                    timeout: e.mode === 'TIMEOUT' ? e.timeout : null,
-                    garbageLength: e.mode === 'GARBAGE' ? e.garbageLength : null,
-                    simulationName: (e.mode === 'SIMULATION' && e.simulation) ? e.simulation.name : null,
-                    errorValue: e.mode === 'SIMULATION' ? e.errorValue : null,
-                    simulation_stop: e.mode === 'SIMULATION' ? e.simulation_stop : null
+                    durationSeconds: e.durationSeconds,
+                    delaySeconds: e.delaySeconds,
+                    length: e.length,
+                    simulationName: e.simulationName,
+                    value: e.value,
+                    holdSeconds: e.holdSeconds,
+                    statusCode: e.statusName || e.statusCode
                 };
             });
             const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
@@ -905,25 +909,29 @@
             XLSX.writeFile(workbook, 'errors_template.xlsx');
         }
 
+        /** 다른 장비로 복사. 고른 에러가 있으면 그것만, 없으면 이 장비의 에러 전부 */
         function copySimulations() {
             let targets = deployTargetsTable ? deployTargetsTable.getSelectedRows().map(function (r) { return r.getData().id; }) : [];
-            if (targets.length > 0) {
-                $.ajax({
-                    url: '/api/error/copyError/' + device_id,
-                    type: 'PUT',
-                    contentType: 'application/json',
-                    data: JSON.stringify(targets),
-                    success: function () {
-                        location.href = '/errors?device=' + device_id;
-                    },
-                    error: function (request) {
-                        alert(request.status + request.responseText);
-                    },
-                    async: false,
-                });
-            } else {
-                alert('Device not selected.');
-            }
+            if (targets.length === 0) { alert('Device not selected.'); return; }
+            let picked = errorsTable ? errorsTable.getSelectedRows().map(function (r) { return r.getData().id; }) : [];
+            let errorIds = picked.length ? picked : (currentErrors || []).map(function (e) { return e.id; });
+            if (errorIds.length === 0) { alert('This device has no errors to deploy.'); return; }
+            $.ajax({
+                url: '/api/errors/copy',
+                type: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify({ errorIds: errorIds, targetDeviceIds: targets }),
+                success: function (r) {
+                    let msg = r.created.length + ' error(s) deployed.';
+                    if (r.failures.length) msg += '\n\nNot deployed:\n' + r.failures.join('\n');
+                    alert(msg);
+                    location.href = '/errors?device=' + device_id;
+                },
+                error: function (request) {
+                    let m = request.responseJSON && request.responseJSON.error;
+                    alert(m || (request.status + ' ' + request.responseText));
+                }
+            });
         }
 
         /*]]>*/

@@ -3,7 +3,9 @@ package com.onionsoftware.mk119.commtestsuite.io.netty.handler;
 
 import org.slf4j.LoggerFactory;
 import com.onionsoftware.mk119.commtestsuite.db.bean.Device;
-import com.onionsoftware.mk119.commtestsuite.db.bean.Error;
+import com.onionsoftware.mk119.commtestsuite.db.bean.error.GarbageError;
+import com.onionsoftware.mk119.commtestsuite.db.bean.error.SystemError;
+import com.onionsoftware.mk119.commtestsuite.db.bean.error.TimeoutError;
 import com.onionsoftware.mk119.commtestsuite.enums.ErrorMode;
 import com.onionsoftware.mk119.commtestsuite.io.netty.IOServer;
 import com.onionsoftware.mk119.commtestsuite.io.netty.decoder.MkDecoderInterface;
@@ -54,7 +56,7 @@ public abstract class MkHandler extends ChannelInboundHandlerAdapter {
     protected void transmit(ChannelHandlerContext ctx) {
         if (sendBuffer != null) {
             // 시스템 에러 플래그 확인 (스케줄러가 세팅한 플래그 기반)
-            Error systemError = target.getActiveSystemError();
+            SystemError systemError = target.getActiveSystemError();
             if (systemError != null) {
                 if (systemError.getMode() == ErrorMode.DISCARD) {
                     sendBuffer.release();
@@ -62,14 +64,14 @@ public abstract class MkHandler extends ChannelInboundHandlerAdapter {
                     return;
                 } else if (systemError.getMode() == ErrorMode.TIMEOUT) {
                     try {
-                        Thread.sleep(systemError.getTimeout() * 1000L);
+                        Thread.sleep(((TimeoutError) systemError).getDelaySeconds() * 1000L);
                     } catch (InterruptedException e) {
                         throw new RuntimeException(e);
                     }
                 } else if (systemError.getMode() == ErrorMode.GARBAGE) {
                     sendBuffer.release();
                     ByteBuf ret = Unpooled.buffer();
-                    for (int i = 0; i < systemError.getGarbageLength(); i++) {
+                    for (int i = 0; i < ((GarbageError) systemError).getLength(); i++) {
                         ret.writeByte(garbageGenerator.nextInt(Byte.MAX_VALUE));
                     }
                     sendBuffer = ret;

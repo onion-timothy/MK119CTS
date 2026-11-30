@@ -67,7 +67,7 @@ def run(ctx):
         # System 몫 70, SIMULATION 몫 40 을 미리 채워 둔다
         cts.add_error(did, 0, frequency=70, interval=10, duration=5)
         cts.add_error(did, 4, frequency=40, interval=10,
-                      simulation_id=sim['id'], error_value=1)
+                      simulation_id=sim['id'], value=1)
         time.sleep(1)
 
         c = cdp.Chrome(width=1300, height=1000)
@@ -103,7 +103,7 @@ def run(ctx):
 
         ctx.given('모드를 SIMULATION 으로 바꾼다. 과거엔 계열별 몫 (SIMULATION 40%) 에 따라 '
                   '한도가 60 으로 줄었지만, 지금은 어느 모드든 캡이 없다')
-        _void(c, "$('#errorMode').val('4'); displayForms('4');", wait=1.5)
+        _void(c, "$('#errorMode').val('SIMULATION'); displayForms('SIMULATION');", wait=1.5)
         ctx.check(_freq(c) == 100,
                   '모드를 바꿔도 Frequency 가 깎이지 않고 100 그대로 유지된다',
                   '%s%% (기대 100%%)' % _freq(c))
@@ -124,9 +124,9 @@ def run(ctx):
         ctx.check(_probe(c, "$('#error-interval').is(':visible')") is True,
                   'SIMULATION 모드에도 Interval 칸이 보인다. 이 모드도 자기 주기로 확률을 판정한다',
                   _probe(c, "$('#error-interval').is(':visible')"))
-        ctx.check(_probe(c, "$('#simulation-stop-group').is(':visible')") is True,
-                  'MODBUS 장비에는 Simulation stop 칸이 보인다 (멈출 ServerData 가 있다)',
-                  _probe(c, "$('#simulation-stop-group').is(':visible')"))
+        ctx.check(_probe(c, "$('#hold-group').is(':visible')") is True,
+                  'MODBUS 장비에는 Hold 칸이 보인다 (멈출 ServerData 가 있다)',
+                  _probe(c, "$('#hold-group').is(':visible')"))
         ctx.check(_probe(c, "$('#duration-group').is(':visible')") is False,
                   'SIMULATION 모드에는 Duration 칸이 숨는다. 이 모드는 값을 한 번 덮는 것이라 '
                   '유지 시간 개념이 없다',
@@ -134,13 +134,13 @@ def run(ctx):
 
         ctx.given('이번에는 DB 프로토콜 장비의 /addError/{id} 화면을 열고 모드를 '
                   'SIMULATION 으로 바꾼다. DB 장비는 ServerData 없이 SQL 로 바로 쓰므로 '
-                  'Simulation stop 을 걸 대상이 없다')
+                  'Hold 를 걸 대상이 없다')
         other = c.open_tab(cts.BASE + '/addError/%d' % db_id)
         time.sleep(5)
-        _void(other, "$('#errorMode').val('4'); displayForms('4');", wait=1.5)
-        ctx.check(_probe(other, "$('#simulation-stop-group').is(':visible')") is False,
-                  'Simulation stop 칸이 숨는다. 걸 수 없는 값을 입력받지 않는다',
-                  _probe(other, "$('#simulation-stop-group').is(':visible')"))
+        _void(other, "$('#errorMode').val('SIMULATION'); displayForms('SIMULATION');", wait=1.5)
+        ctx.check(_probe(other, "$('#hold-group').is(':visible')") is False,
+                  'Hold 칸이 숨는다. 걸 수 없는 값을 입력받지 않는다',
+                  _probe(other, "$('#hold-group').is(':visible')"))
     finally:
         if c:
             c.close()
