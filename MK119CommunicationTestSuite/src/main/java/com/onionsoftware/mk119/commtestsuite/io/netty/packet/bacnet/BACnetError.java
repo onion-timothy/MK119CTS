@@ -18,15 +18,13 @@ public class BACnetError extends BACnetPacket {
     private BACnetUnsignedInteger errorCode;
 
     public ByteBuf encodeBACnetError(Device device, byte invokeId, byte service) {
-        int deviceInstanceNumber = Integer.parseInt(device.getCommunicationSettings().get("deviceInstanceId").toString());
-
         ByteBuf buf = Unpooled.buffer();
         ByteBuf buf_bvlc = Unpooled.buffer();
         ByteBuf buf_npdu = Unpooled.buffer();
         ByteBuf buf_apdu = Unpooled.buffer();
 
         writeBACnetBVLC(buf_bvlc);
-        writeBACnetNPDU(buf_npdu, deviceInstanceNumber);
+        writeBACnetNPDU(buf_npdu);
 
         buf_apdu.writeByte(0x50);
         buf_apdu.writeByte(invokeId);

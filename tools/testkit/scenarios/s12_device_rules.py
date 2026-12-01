@@ -3,6 +3,7 @@
 설명서가 약속한 것:
   이름은 시스템 전체에서 고유하다 (다른 그룹에 같은 이름이 있어도 안 된다)
   같은 host/transport/port 조합은 겹칠 수 없다
+  BACnet 도 장비마다 자기 포트에 뜨므로 같은 규칙을 따른다 (docs/BACNET_DEVICE_ENDPOINT_DESIGN.md §6.2)
   사용 여부를 끄면 소켓이 닫히고, 켜면 다시 열린다
 """
 import socket
@@ -35,6 +36,7 @@ def run(ctx):
     dev = cts.add_device(name, port)
     did = dev['id']
     second = None
+    bacnet = None
     try:
         time.sleep(3)
         ctx.given('MODBUS 장비 ZZTMP_s12 를 0.0.0.0:15940/TCP 에 등록한다 '
@@ -76,6 +78,9 @@ def run(ctx):
                   '조용히 바인딩에 실패하므로 등록 전에 잡아야 한다',
                   rows[0].get('error') if rows else res)
 
+        # BACnet 엔드포인트도 일괄 검사 대상이다
+        bacnet = check_bacnet_endpoints(ctx, port + 2)
+
         # 사용 여부
         ctx.given('첫 장비를 끈다 (POST /api/device/setEnabled/{id}/0)')
         cts.ok('/device/setEnabled/%d/0' % did, 'POST')
@@ -101,6 +106,8 @@ def run(ctx):
                   'HTTP 404 다. 꺼진 장비는 ServerData 가 없으므로 화면도 열리지 않는다',
                   st)
     finally:
+        if bacnet:
+            cts.delete_device_tree(bacnet)
         if second:
             cts.delete_device_tree(second)
         cts.delete_device_tree(did)
@@ -108,3 +115,40 @@ def run(ctx):
         ctx.check(not port_open(port),
                   '장비를 삭제하면 소켓도 함께 닫힌다 (DELETE /api/device/deleteDevice/{id})',
                   '포트 %d 접속 불가' % port)
+
+
+def bacnet_row(name, port, instance):
+    return cts.device_body(name, port, protocol='BACNET', transport='UDP',
+                           settings={'deviceInstanceId': str(instance), 'broadcast': '127.0.0.1'})
+
+
+def check_bacnet_endpoints(ctx, port):
+    """BACnet 행의 host·port 형식과 겹침 검사. 만든 BACnet 장비 id 를 돌려준다(정리는 부른 쪽이 한다)."""
+    name = cts.PREFIX + 's12_bac'
+    dev = cts.add_device(name, port, protocol='BACNET', transport='UDP',
+                         settings={'deviceInstanceId': '65012', 'broadcast': '127.0.0.1'})
+
+    def validate(rows):
+        res = cts.ok('/device/batchValidate', 'POST', {'devices': rows, 'simulations': []})
+        return [r.get('error') for r in (res.get('devices') or [])]
+
+    ctx.given('BACNET 행의 port 를 비워 일괄 등록 검증에 넣는다')
+    row = bacnet_row(name + '_x', None, 65013)
+    del row['port']
+    errs = validate([row])
+    ctx.check(errs == ['Invalid port.'], 'Invalid port. (BACnet 도 port 가 필요하다)', errs)
+
+    ctx.given('BACNET 장비 %s 를 0.0.0.0:%d/UDP 에 미리 만들고, 같은 포트의 BACNET 행을 넣는다' % (name, port))
+    errs = validate([bacnet_row(name + '_x', port, 65013)])
+    ctx.check(len(errs) == 1 and errs[0] and 'already used by another device' in errs[0],
+              '기존 장비와 겹친다는 오류', errs)
+
+    ctx.given('BACNET 두 행을 같은 포트 %d 로 넣는다' % (port + 1))
+    errs = validate([bacnet_row(name + '_x', port + 1, 65013), bacnet_row(name + '_y', port + 1, 65014)])
+    ctx.check(len(errs) == 2 and errs[0] is None and errs[1] and 'duplicated in file' in errs[1],
+              '첫 행은 통과, 둘째 행은 파일 안에서 겹친다는 오류', errs)
+
+    ctx.given('BACNET 행을 쓰지 않는 포트 %d 로 넣는다' % (port + 1))
+    errs = validate([bacnet_row(name + '_x', port + 1, 65013)])
+    ctx.check(errs == [None], '문제 없음', errs)
+    return dev['id']

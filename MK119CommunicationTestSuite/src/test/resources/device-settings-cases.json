@@ -194,6 +194,93 @@
       "expect": []
     },
     {
+      "name": "bacnet i-am absent",
+      "protocol": "BACNET",
+      "cs": {
+        "deviceInstanceId": "7",
+        "broadcast": "10.0.0.255"
+      },
+      "expect": []
+    },
+    {
+      "name": "bacnet i-am blank",
+      "protocol": "BACNET",
+      "cs": {
+        "deviceInstanceId": "7",
+        "broadcast": "10.0.0.255",
+        "iAmInterval": ""
+      },
+      "expect": []
+    },
+    {
+      "name": "bacnet i-am zero",
+      "protocol": "BACNET",
+      "cs": {
+        "deviceInstanceId": "7",
+        "broadcast": "10.0.0.255",
+        "iAmInterval": "0"
+      },
+      "expect": []
+    },
+    {
+      "name": "bacnet i-am max",
+      "protocol": "BACNET",
+      "cs": {
+        "deviceInstanceId": "7",
+        "broadcast": "10.0.0.255",
+        "iAmInterval": 3600
+      },
+      "expect": []
+    },
+    {
+      "name": "bacnet i-am over",
+      "protocol": "BACNET",
+      "cs": {
+        "deviceInstanceId": "7",
+        "broadcast": "10.0.0.255",
+        "iAmInterval": 3601
+      },
+      "expect": [
+        "I-Am interval must be a whole number from 0 to 3600."
+      ]
+    },
+    {
+      "name": "bacnet i-am decimal",
+      "protocol": "BACNET",
+      "cs": {
+        "deviceInstanceId": "7",
+        "broadcast": "10.0.0.255",
+        "iAmInterval": 1.5
+      },
+      "expect": [
+        "I-Am interval must be a whole number from 0 to 3600."
+      ]
+    },
+    {
+      "name": "bacnet i-am negative",
+      "protocol": "BACNET",
+      "cs": {
+        "deviceInstanceId": "7",
+        "broadcast": "10.0.0.255",
+        "iAmInterval": "-1"
+      },
+      "expect": [
+        "I-Am interval must be a whole number from 0 to 3600."
+      ]
+    },
+    {
+      "name": "bacnet i-am text",
+      "protocol": "BACNET",
+      "cs": {
+        "deviceInstanceId": "7",
+        "broadcast": "10.0.0.255",
+        "iAmInterval": "abc"
+      },
+      "expect": [
+        "I-Am interval must be a whole number from 0 to 3600."
+      ]
+    },
+    {
       "name": "db blanks",
       "protocol": "DB",
       "cs": {

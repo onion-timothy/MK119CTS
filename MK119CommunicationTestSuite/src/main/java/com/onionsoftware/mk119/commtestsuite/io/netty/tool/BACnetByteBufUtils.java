@@ -91,6 +91,9 @@ public class BACnetByteBufUtils {
             bui.setValue(in.readUnsignedByte());
         } else if (length == 2) {
             bui.setValue(in.readUnsignedShort());
+        } else if (length == 3) {
+            // Who-Is 범위의 상한(최대 4194303)이 3바이트로 온다
+            bui.setValue(in.readUnsignedMedium());
         } else if (length == 4) {
             bui.setValue(in.readUnsignedInt());
         } else if (length == 6 || length == 7) {
@@ -204,15 +207,18 @@ public class BACnetByteBufUtils {
         buf_bvlc.writeByte(BACNET_BVLC_FUNCTION_ORIGINAL_UNICAST_NPDU);
     }
 
-    public static void writeBACnetNPDU(ByteBuf buf_npdu, int deviceInstanceNumber) {
+    /**
+     * 로컬 장비의 NPDU(version 1, control 0x00). SNET·SADR 를 넣지 않는다.
+     * <p>
+     * 장비마다 자기 IP:포트에 뜨므로(docs/BACNET_DEVICE_ENDPOINT_DESIGN.md §4) 클라이언트는 장비를
+     * 그 IP:포트의 로컬 장비로 등록하고 요청을 장비 포트로 직접 보낸다.
+     * 예전에는 SNET 2·SADR(00×5 + 인스턴스 하위 1바이트)를 넣어 "네트워크 2 의 원격 장비"로 알렸다.
+     * 그러면 BACnet4J 가 처음 I-Am 을 보낸 포트 하나를 네트워크 2 의 라우터로 고정해 모든 장비 요청을 그리로 보냈고,
+     * 다른 장비 포트에서 나간 응답은 버렸다.
+     */
+    public static void writeBACnetNPDU(ByteBuf buf_npdu) {
         buf_npdu.writeByte(BACNET_NPDU_VERSION_ASHRAE_135_1995);
-        buf_npdu.writeByte(BACNET_NPDU_CONTROL_SRC_SPEC);
-        buf_npdu.writeShort(2);
-        buf_npdu.writeByte(6);
-        for (int i = 0; i < 5; i++) {
-            buf_npdu.writeByte(0);
-        }
-        buf_npdu.writeByte(deviceInstanceNumber);
+        buf_npdu.writeByte(0x00);
     }
 
     public static void mergeBACnetBuffers(ByteBuf buf, ByteBuf buf_bvlc, ByteBuf buf_npdu, ByteBuf buf_apdu) {

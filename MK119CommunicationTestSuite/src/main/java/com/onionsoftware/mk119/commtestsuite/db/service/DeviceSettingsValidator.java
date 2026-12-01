@@ -74,7 +74,9 @@ public final class DeviceSettingsValidator {
                 new Field("setCommunity", "Set community")));
         SETTINGS.put("BACNET", Arrays.asList(
                 new Field("deviceInstanceId", "Device instance").range(1, 65536),
-                new Field("broadcast", "Broadcast address")));
+                new Field("broadcast", "Broadcast address"),
+                // 주기 I-Am(초). 비우거나 0 이면 끈다 — docs/BACNET_PERIODIC_IAM_DESIGN.md
+                new Field("iAmInterval", "I-Am interval").range(0, 3600).optional()));
         SETTINGS.put("OPC_AGENT", Collections.singletonList(
                 new Field("registers", "Tags").range(1, INT_MAX)));
         SETTINGS.put("DB", Arrays.asList(

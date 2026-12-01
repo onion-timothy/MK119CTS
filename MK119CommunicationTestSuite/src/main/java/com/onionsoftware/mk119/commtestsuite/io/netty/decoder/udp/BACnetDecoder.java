@@ -31,6 +31,13 @@ public class BACnetDecoder extends MkUDPDecoder {
 
     @Override
     protected void decode(ChannelHandlerContext ctx, DatagramPacket msg, List<Object> out) throws Exception {
+        // I-Am 은 수신으로 치지 않는다(docs/BACNET_PERIODIC_IAM_DESIGN.md §4). 주기 I-Am 브로드캐스트는
+        // 같은 PC 의 BACnet 장비 소켓으로도 되돌아온다. 이것을 세면 클라이언트가 없어도 Rx·Last RX 가 늘 새로워진다.
+        // 다른 실물 장비의 I-Am 도 "클라이언트가 이 장비에 보낸 것"이 아니므로 같이 뺀다. 응답도 하지 않는다.
+        if (BACnetIAm.isIAm(msg.content())) {
+            ByteBufUtils.clear(msg.content());
+            return;
+        }
         super.decode(ctx, msg, out);
         ByteBuf in = msg.content();
 
@@ -107,7 +114,7 @@ public class BACnetDecoder extends MkUDPDecoder {
                         BACnetUnsignedInteger deviceInstanceRangeHighLimit = (BACnetUnsignedInteger) readBACnetTag(in,
                                 bacnetAPDU.getService_choice());
                         whois.setDeviceInstanceRangeLowLimit(deviceInstanceRangeLowLimit);
-                        whois.setDeviceInstanceRangeLowLimit(deviceInstanceRangeHighLimit);
+                        whois.setDeviceInstanceRangeHighLimit(deviceInstanceRangeHighLimit);
                     }
                     bacnet = whois;
                     super.getHandler().setSender(new InetSocketAddress(super.getHandler().getTarget().getDevice()

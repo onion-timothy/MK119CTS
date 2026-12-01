@@ -278,7 +278,7 @@ public class ApiController {
                 .map(Device::getName).collect(Collectors.toSet());
         // 바인딩 엔드포인트(host + transport + port)는 머신 전체에서 유일해야 함.
         // transport|port -> 그 조합에 바인딩된 host 집합. 와일드카드 충돌 판정을 위해 host 를 따로 모은다.
-        // DB / BACNET 은 device 고유 엔드포인트가 없으므로 제외.
+        // DB 는 device 고유 엔드포인트가 없으므로 제외.
         Map<String, Set<String>> existingEndpoints = new HashMap<>();
         registered.stream()
                 .filter(d -> d.getTransport() != null && d.getPort() != null && d.getProtocol() != null)
@@ -651,14 +651,12 @@ public class ApiController {
 
     /**
      * host/transport/port 가 이 device 만의 바인딩 엔드포인트인지.
-     * 아래 두 프로토콜은 엔드포인트 중복 검사(및 host/port 형식 검사) 대상이 아니다.
-     * - DB: 외부 DB 서버로 접속하는 클라이언트라 host/port 가 바인딩과 무관하다.
-     *       (device_editor 에서도 host/port 입력란을 숨긴다)
-     * - BACNET: 모든 BACnet device 가 0.0.0.0:47808 엔드포인트를 공유한다.
-     *       (device_editor 에서 host/port 를 readonly 로 고정한다)
+     * DB 는 엔드포인트 중복 검사(및 host/port 형식 검사) 대상이 아니다.
+     * 외부 DB 서버로 접속하는 클라이언트라 host/port 가 바인딩과 무관하다(device_editor 에서도 입력란을 숨긴다).
+     * BACNET 도 device 마다 자기 포트에 뜨므로 검사한다(docs/BACNET_DEVICE_ENDPOINT_DESIGN.md).
      */
     private static boolean bindsEndpoint(String protocol) {
-        return !"DB".equals(protocol) && !"BACNET".equals(protocol);
+        return !"DB".equals(protocol);
     }
 
     private static boolean blank(Object o) {
@@ -700,7 +698,7 @@ public class ApiController {
             return protocol + " is not supported over " + transport + ".";
         }
 
-        // DB / BACNET 은 host/port 가 device 고유 엔드포인트가 아니므로 형식·중복 검사 모두 생략
+        // DB 는 host/port 가 device 고유 엔드포인트가 아니므로 형식·중복 검사 모두 생략
         if (bindsEndpoint(protocol)) {
             String host = asString(d.get("host"));
             if (host == null || host.trim().isEmpty()) return "Missing host.";

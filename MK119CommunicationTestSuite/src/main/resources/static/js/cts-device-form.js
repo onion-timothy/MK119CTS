@@ -32,7 +32,7 @@
         SNMP:        { text: 'SNMP',         transports: ['UDP'], port: { UDP: 161 },
                        note: 'SNMP agent.' },
         BACNET:      { text: 'BACnet',       transports: ['UDP'],
-                       note: 'BACnet/IP device. Every BACnet device shares 0.0.0.0:47808/UDP.' },
+                       note: 'BACnet/IP device on its own UDP port. Set I-Am interval so MK119 can find it.' },
         OPC_AGENT:   { text: 'MK OPC Agent', transports: ['UDP'], port: { UDP: 9999 },
                        note: 'MK OPC Agent.' },
         DB:          { text: 'DB',           transports: ['TCP', 'UDP'],
@@ -84,6 +84,8 @@
         BACNET: [
             { key: 'deviceInstanceId', id: 'bac-instance', label: 'Device instance', min: 1, max: 65536 },
             { key: 'broadcast', id: 'bac-broadcast', label: 'Broadcast address' },
+            // 주기 I-Am(초). 비우거나 0 이면 끈다 — docs/BACNET_PERIODIC_IAM_DESIGN.md
+            { key: 'iAmInterval', id: 'bac-iam', label: 'I-Am interval', min: 0, max: 3600, optional: true },
         ],
         OPC_AGENT: [
             { key: 'registers', id: 'opc-tags', label: 'Tags', min: 1, max: INT_MAX },

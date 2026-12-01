@@ -32,14 +32,13 @@ public class BACnetWriteProperty extends BACnetPacket {
     }
 
     public ByteBuf encodeBACnetWritePropertyResponse(Device device) {
-        int deviceInstanceNumber = Integer.parseInt(device.getCommunicationSettings().get("deviceInstanceId").toString());
         ByteBuf buf = Unpooled.buffer();
         ByteBuf buf_bvlc = Unpooled.buffer();
         ByteBuf buf_npdu = Unpooled.buffer();
         ByteBuf buf_apdu = Unpooled.buffer();
 
         writeBACnetBVLC(buf_bvlc);
-        writeBACnetNPDU(buf_npdu, deviceInstanceNumber);
+        writeBACnetNPDU(buf_npdu);
         buf_apdu.writeByte(BACNET_APDU_TYPE_SIMPLE_ACK << 4);
         buf_apdu.writeByte(this.getBacnetAPDU().getInvoke_id());
         buf_apdu.writeByte(BACNET_APDU_SERVICE_WRITE_PROPERTY);

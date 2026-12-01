@@ -49,7 +49,8 @@ Name · Initial state · Protocol · Transport · Host · Port 는 Tabler 전환
 
 - **Packet log** — 엑셀 템플릿에 `log` 열이 없다(`devices.html` generateTemplate 가 뺀다).
 - **Connection 아래 안내** — 엔드포인트 상태 줄, 기본 포트 안내(`Default 502`). 일괄 등록은 겹침을 행 오류로 알린다.
-- **BACnet Host·Port 고정** — 편집기는 `0.0.0.0:47808` 읽기 전용으로 채운다.
+- **BACnet Host·Port** — 예전에는 편집기가 `0.0.0.0:47808` 읽기 전용으로 채웠다. 지금은 고정이 없고,
+  일괄 등록도 BACnet 행의 host·port 를 다른 프로토콜처럼 검사한다(`BACNET_DEVICE_ENDPOINT_DESIGN.md`).
 
 ---
 

@@ -206,11 +206,11 @@
 
         /**
          * host/transport/port 가 이 device 만의 바인딩 엔드포인트인지.
-         * DB 는 외부 DB 서버로 접속하는 클라이언트라 host/port 가 바인딩과 무관하고,
-         * BACNET 은 모든 device 가 0.0.0.0:47808 을 공유하므로 둘 다 검사 대상이 아니다.
+         * DB 는 외부 DB 서버로 접속하는 클라이언트라 host/port 가 바인딩과 무관하므로 검사 대상이 아니다.
+         * BACNET 도 device 마다 자기 포트에 뜬다(docs/BACNET_DEVICE_ENDPOINT_DESIGN.md).
          */
         function bindsEndpoint(protocol) {
-            return protocol !== 'DB' && protocol !== 'BACNET';
+            return protocol !== 'DB';
         }
 
         function normHost(h) { return (h === null || h === undefined) ? '' : String(h).trim(); }

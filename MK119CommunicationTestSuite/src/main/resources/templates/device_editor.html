@@ -90,9 +90,10 @@
         function protocol() { return $('#protocol').val(); }
 
         // ── 연결: 겹침 판정 ─────────────────────────────────────
-        // ApiController.findEndpointConflict 와 같은 규칙이다. DB·BACnet 은 장비마다 여는 포트가 없어 빠진다.
+        // ApiController.findEndpointConflict 와 같은 규칙이다. DB 는 장비마다 여는 포트가 없어 빠진다.
+        // BACnet 도 장비마다 자기 포트에 뜬다 — docs/BACNET_DEVICE_ENDPOINT_DESIGN.md
 
-        function bindsEndpoint(p) { return p !== 'DB' && p !== 'BACNET'; }
+        function bindsEndpoint(p) { return p !== 'DB'; }
 
         function isWildcard(h) {
             h = String(h == null ? '' : h).trim();
@@ -140,8 +141,6 @@
             const ep = currentEndpoint();
             if (p === 'DB') {
                 $ep.attr('class', 'ed-status ed-wide').text('A DB device connects out over JDBC. It has no host or port to bind.');
-            } else if (p === 'BACNET') {
-                $ep.attr('class', 'ed-status ed-wide').text('Every BACnet device shares 0.0.0.0:47808/UDP.');
             } else if (!ep || registered == null) {
                 $ep.attr('class', 'ed-status ed-wide').text('');
             } else {
@@ -183,25 +182,9 @@
             applyEndpoint();
         }
 
-        // BACnet 이 채워 넣은 host/port 인지. 다른 프로토콜로 옮기면 지운다
-        let endpointForced = false;
-
         function applyEndpoint() {
             const p = protocol();
-            const $host = $('#host'), $port = $('#port');
-
-            const fixed = p === 'BACNET';
-            if (fixed) {
-                $host.val('0.0.0.0');
-                $port.val(47808);
-                endpointForced = true;
-            } else if (endpointForced) {
-                $host.val('0.0.0.0');
-                $port.val('');
-                endpointForced = false;
-            }
-            $host.prop('readonly', fixed);
-            $port.prop('readonly', fixed);
+            const $port = $('#port');
 
             // DB 는 나가서 붙는 쪽이라 열 포트가 없다
             $('#host-cell, #port-cell').toggle(p !== 'DB');
@@ -440,10 +423,8 @@
                 definition.load().then(() => definition.set(device.protocol, device.communicationSettings));
                 applyProtocol();
                 $('#transport').val(device.transport);
-                if (device.protocol !== 'BACNET') {
-                    $('#host').val(device.host);
-                    $('#port').val(device.port);
-                }
+                $('#host').val(device.host);
+                $('#port').val(device.port);
                 applyEndpoint();
             } else {
                 $('#pageTitle').text('Add device');
