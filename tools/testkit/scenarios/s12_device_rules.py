@@ -50,8 +50,8 @@ def run(ctx):
                   '장비 이름은 전역 UNIQUE 라 거절되어야 한다')
         st, body = cts.api('/device/addDevice', 'PUT',
                            cts.device_body(name, port + 1))
-        ctx.check(not (200 <= st < 300),
-                  'DB 의 UNIQUE 제약에 걸려 거절된다 (2xx 가 아니다)',
+        ctx.check(st == 400 and 'is already used' in str(body),
+                  '서버 검사가 400 과 편집기와 같은 문구로 거절한다 (DB 제약까지 가지 않는다)',
                   '%s %s' % (st, body))
 
         # 포트만 다르면 등록된다

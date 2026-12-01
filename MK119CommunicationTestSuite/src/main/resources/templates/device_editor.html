@@ -399,11 +399,8 @@
                 data: JSON.stringify(dev),
                 success: function () { backTo(dev.group.id); },
                 error: function (request) {
-                    if (String(request.responseText).indexOf('UNIQUE') >= 0) {
-                        alert('Device name “' + dev.name + '” is already used. Names must be unique.');
-                    } else {
-                        alert(request.status + ' ' + request.responseText);
-                    }
+                    // 400 은 서버 검사의 문구 그대로다(이름 중복·설정 칸·하위 장비)
+                    alert(request.status === 400 ? request.responseText : request.status + ' ' + request.responseText);
                 }
             });
         }

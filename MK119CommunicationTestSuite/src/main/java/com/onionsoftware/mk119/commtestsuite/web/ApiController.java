@@ -27,6 +27,7 @@ import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.SystemUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -187,11 +188,34 @@ public class ApiController {
 
     @RequestMapping(value = "/device/addDevice", method = RequestMethod.PUT)
     public ResponseEntity<?> renameGroup(@RequestBody Device device) {
-        String error = commSettingsError(device);
+        String error = nameError(device);
+        if (error == null) error = commSettingsError(device);
         if (error == null) error = memberError(device);
         if (error != null) return ResponseEntity.badRequest().body(error);
-        deviceService.insertDevice(device);
+        try {
+            deviceService.insertDevice(device);
+        } catch (DataIntegrityViolationException e) {
+            return ResponseEntity.badRequest().body(duplicateNameMessage(device.getName()));
+        }
         return ResponseEntity.ok(device);
+    }
+
+    /**
+     * 장비 이름: 비지 않고 다른 장비와 겹치지 않는다. 편집기(device_editor.html 의 nameOwner)와 같은 규칙·문구다.
+     * 예전에는 DB 의 UNIQUE 제약에만 맡겨 500 과 ERROR 로그가 났다.
+     */
+    private String nameError(Device device) {
+        String name = device.getName();
+        if (name == null || name.trim().isEmpty()) return "Name cannot be empty.";
+        for (Device d : deviceService.selectDevices()) {
+            if (name.equals(d.getName()) && !d.getId().equals(device.getId())) return duplicateNameMessage(name);
+        }
+        return null;
+    }
+
+    /** 이름이 겹칠 때의 문구. 대소문자만 다른 이름은 DB 콜레이션이 겹친다고 보므로 저장할 때 한 번 더 받는다 */
+    private static String duplicateNameMessage(String name) {
+        return "Device name “" + name + "” is already used. Names must be unique.";
     }
 
     /**
@@ -867,10 +891,15 @@ public class ApiController {
 
     @RequestMapping(value = "/device/updateDevice", method = RequestMethod.POST)
     public ResponseEntity<?> updateDevice(@RequestBody Device device) {
-        String error = commSettingsError(device);
+        String error = nameError(device);
+        if (error == null) error = commSettingsError(device);
         if (error == null) error = memberError(device);
         if (error != null) return ResponseEntity.badRequest().body(error);
-        deviceService.updateDevice(device);
+        try {
+            deviceService.updateDevice(device);
+        } catch (DataIntegrityViolationException e) {
+            return ResponseEntity.badRequest().body(duplicateNameMessage(device.getName()));
+        }
         return ResponseEntity.ok(device);
     }
 
