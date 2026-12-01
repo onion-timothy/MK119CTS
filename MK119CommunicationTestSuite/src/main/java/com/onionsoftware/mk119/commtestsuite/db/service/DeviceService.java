@@ -124,6 +124,8 @@ public class DeviceService {
      */
     @Transactional
     public List<String> deleteDevice(Integer id) {
+        // 없는 장비면 아무것도 건드리지 않는다(아래 OPC UA 표시는 트랜잭션 밖의 메모리라 되돌려지지 않는다)
+        if (!deviceRepository.existsById(id)) throw new EntityNotFoundException();
         // 게이트웨이의 이 장비 노드는 남겨 Bad_ConfigurationError 를 내게 한다(§8.2). 시뮬레이션을 지우기 전에 표시한다
         opcUaRuntime.onDeviceDeleted(id);
         // 게이트웨이 자신이면 그 하위 장비 행을 지운다. 하위 장비로서의 행은 남긴다(외래키 없음)

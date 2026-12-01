@@ -1232,6 +1232,14 @@ public class ApiController {
         return binCount != null && binCount > 0 && weights != null && !weights.isEmpty();
     }
 
+    /**
+     * 없는 장비·시뮬레이션·에러를 가리킨 요청. 예전에는 500 과 ERROR 스택이 남았다(이미 지운 장비를 다시 지우는 정리 코드 등)
+     */
+    @ExceptionHandler({EntityNotFoundException.class})
+    public ResponseEntity<String> handleNotFound() {
+        return new ResponseEntity<>("Not found. It may have been deleted.", new HttpHeaders(), HttpStatus.NOT_FOUND);
+    }
+
     @ExceptionHandler({SQLException.class})
     public ResponseEntity<String> handleDBError(Exception e) {
         return new ResponseEntity<>("DB Error. " + e.getMessage(), new HttpHeaders(), HttpStatus.INTERNAL_SERVER_ERROR);
