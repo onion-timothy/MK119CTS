@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en" class="cts-fixed" data-bs-navbar-position="combined" xmlns:th="http://www.thymeleaf.org">
+<!--/*
+  화면 요청이 실패했을 때의 오류 화면. Spring Boot 의 BasicErrorController 와 WebNotFoundAdvice(없는 대상 → 404)가 쓴다.
+  예전에는 이 템플릿이 없어 Thymeleaf 가 "error" 를 찾다 실패한 ERROR 를 한 번 더 남기고 Whitelabel 페이지를 냈다.
+  모델: status, error, message(Boot 는 기본으로 비운다), path
+*/-->
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MK119 CTS</title>
+    <th:block th:replace="~{fragments/tabler :: assets}"></th:block>
+    <link rel="stylesheet" href="/css/cts-tabler.css">
+</head>
+<body>
+<div class="page">
+    <th:block th:replace="~{fragments/tabler :: sidebar('')}"></th:block>
+    <th:block th:replace="~{fragments/tabler :: navbar('Error', ~{})}"></th:block>
+    <div class="page-wrapper">
+        <div class="page-body">
+            <div class="container-xl d-flex flex-column justify-content-center">
+                <div class="empty">
+                    <div class="empty-header" th:text="${status}">404</div>
+                    <p class="empty-title" th:text="${status == 404 ? 'Page not found' : error}">Page not found</p>
+                    <p class="empty-subtitle text-secondary">
+                        <span th:if="${path}" th:text="${path}">/editDevice/1</span>
+                        <br th:if="${path}">
+                        <span th:text="${#strings.isEmpty(message) or message == 'No message available' ? (status == 404 ? 'It may have been deleted.' : 'See the server log for details.') : message}">It may have been deleted.</span>
+                    </p>
+                    <div class="empty-action">
+                        <a href="/" class="btn btn-primary">Go to dashboard</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<th:block th:replace="~{fragments/tabler :: scripts}"></th:block>
+</body>
+</html>
