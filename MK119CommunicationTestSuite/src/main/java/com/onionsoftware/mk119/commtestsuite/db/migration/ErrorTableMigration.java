@@ -145,6 +145,30 @@ public class ErrorTableMigration {
         return legacy.size();
     }
 
+    /**
+     * error_simulation.value 를 NOT NULL 로. 3.0 까지의 엔터티는 하위 클래스의 @AttributeOverride 를 Hibernate 가 무시해
+     * NULL 을 허용하는 열로 만들었다. ddl-auto=update 는 이미 있는 열의 NULL 허용을 바꾸지 않는다.
+     * 값이 빈 행은 실행할 수 없는 에러라(ValueErrorJob 이 쓸 값이 없다) ERROR 로그를 남기고 지운다.
+     *
+     * @return 고친 열 수(0 또는 1). 지운 에러 수는 로그로만 남긴다
+     */
+    public int requireSimulationValue(DbKind kind) {
+        Map<String, SchemaInspector.Column> cols = schema.columns("error_simulation");
+        SchemaInspector.Column col = cols == null ? null : cols.get("value");
+        if (col == null || !col.nullable) return 0;
+        List<Integer> empty = jdbc.queryForList(
+                "SELECT error_id FROM error_simulation WHERE value IS NULL ORDER BY error_id", Integer.class);
+        for (Integer id : empty) {
+            logger.error("SIMULATION error {} has no value. It could never run, so it was deleted.", id);
+            jdbc.update("DELETE FROM error_simulation WHERE error_id = ?", id);
+            jdbc.update("DELETE FROM errors WHERE id = ?", id);
+        }
+        jdbc.execute(kind == DbKind.SQLSERVER
+                ? "ALTER TABLE error_simulation ALTER COLUMN value FLOAT NOT NULL"
+                : "ALTER TABLE error_simulation MODIFY value DOUBLE NOT NULL");
+        return 1;
+    }
+
     /** table 의 FK 중 columns 의 칸을 쓰는 것의 이름 */
     private List<String> foreignKeysOn(String table, List<String> columns) {
         Set<String> wanted = new HashSet<>();

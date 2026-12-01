@@ -23,11 +23,15 @@ public abstract class ValueError extends DeviceError {
     @JoinColumn(name = "simulation_id", nullable = false)
     private Simulation simulation;
 
-    /** 쓸 값. STATUS 는 비울 수 있다(지금 값을 그대로 잠근다) */
-    @Column(name = "value")
-    private Double value;
-
     /** 쓴 뒤 잠글 시간(초). 예전 errors.simulation_stop */
     @Column(name = "hold_seconds", nullable = false)
     private int holdSeconds;
+
+    /**
+     * 쓸 값. 칸은 모드 테이블마다 하위 클래스에 둔다 — SIMULATION 은 NOT NULL, STATUS 는 비울 수 있다(지금 값을 그대로 잠근다).
+     * 여기 두고 하위 클래스에서 @AttributeOverride 로 nullable 을 바꾸면 Hibernate 가 무시한다(HHH000499, 엔터티 상속).
+     */
+    public abstract Double getValue();
+
+    public abstract void setValue(Double value);
 }

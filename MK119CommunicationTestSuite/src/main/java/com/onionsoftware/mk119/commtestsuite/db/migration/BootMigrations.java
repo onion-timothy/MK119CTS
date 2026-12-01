@@ -162,6 +162,11 @@ public class BootMigrations {
                     return n == 0 ? Outcome.nothing() : Outcome.of(n, "Removed " + n + " old column(s) from errors.");
                 });
 
+        // 3.0 까지 NULL 을 허용하던 error_simulation.value 를 NOT NULL 로(SimulationError 참고)
+        run("Error simulation values", Collections.singletonList("error_simulation.value"),
+                () -> errorTableMigration.requireSimulationValue(dbKind) == 0 ? Outcome.nothing()
+                        : Outcome.of(1, "Made error_simulation.value required."));
+
         report.finish();
         long failed = report.getSteps().stream().filter(s -> s.getStatus() == StartupReport.Status.FAILED).count();
         long skipped = report.getSteps().stream().filter(s -> s.getStatus() == StartupReport.Status.SKIPPED).count();

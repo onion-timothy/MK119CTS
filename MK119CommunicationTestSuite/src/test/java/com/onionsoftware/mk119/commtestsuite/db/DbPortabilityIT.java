@@ -271,6 +271,10 @@ class DbPortabilityIT {
             // 11. 에러 모드 테이블에 JPA 로 쓰기
             section("11. 에러 모드 테이블", "ErrorService 로 모드마다 만들고 읽고, 시뮬레이션을 지워 값 에러가 함께 지워지는지 본다");
             errorModes(ctx);
+
+            // 12. 3.0 까지의 error_simulation.value(NULL 허용) → NOT NULL
+            section("12. error_simulation.value NOT NULL", "열을 NULL 허용으로 되돌리고 값 없는 SIMULATION 에러를 넣은 뒤 기동 단계를 다시 돌린다");
+            simulationValueRequired(ctx);
         } finally {
             if (ctx != null) ctx.close();
             if (!Boolean.getBoolean("cts.it.keep")) dropDb(admin, name);
@@ -348,6 +352,37 @@ class DbPortabilityIT {
         int afterCount = app.queryForObject("SELECT COUNT(*) FROM error_simulation WHERE simulation_id = 100", Integer.class);
         check(before == 1 && afterCount == 0, "시뮬레이션 100 을 지우면 그것을 대상으로 한 SIMULATION 에러(5)도 지워진다",
                 "1 → 0", before + " → " + afterCount);
+    }
+
+    /** 3.0 에서 올라온 DB: error_simulation.value 가 NULL 허용이고 값 없는 행이 있다 */
+    private void simulationValueRequired(ConfigurableApplicationContext ctx) {
+        JdbcTemplate app = ctx.getBean(JdbcTemplate.class);
+        SchemaInspector si = ctx.getBean(SchemaInspector.class);
+        check(!si.columns("error_simulation").get("value").nullable, "새로 만든 error_simulation.value 는 NOT NULL", "not null",
+                si.columns("error_simulation").get("value"));
+        boolean sqlServer = si.kind() == com.onionsoftware.mk119.commtestsuite.db.schema.DbKind.SQLSERVER;
+        app.execute(sqlServer ? "ALTER TABLE error_simulation ALTER COLUMN value FLOAT NULL"
+                : "ALTER TABLE error_simulation MODIFY value DOUBLE NULL");
+        app.update("INSERT INTO errors (device_id, mode, frequency, " + (sqlServer ? "[interval]" : "`interval`")
+                + ", enabled) VALUES (10, 4, 10, 60, 1)");
+        int id = app.queryForObject("SELECT MAX(id) FROM errors", Integer.class);
+        app.update("INSERT INTO error_simulation (error_id, simulation_id, value, hold_seconds) VALUES (?, 101, NULL, 3)", id);
+        int kept = app.queryForObject("SELECT COUNT(*) FROM error_simulation WHERE value IS NOT NULL", Integer.class);
+
+        StartupReport r = ctx.getBean(BootMigrations.class).runAll();
+        checkChanged(r, "Error simulation values", 1);
+        check(!si.columns("error_simulation").get("value").nullable, "error_simulation.value 가 NOT NULL 로 바뀐다", "not null",
+                si.columns("error_simulation").get("value"));
+        int left = app.queryForObject("SELECT COUNT(*) FROM errors WHERE id = ?", Integer.class, id)
+                + app.queryForObject("SELECT COUNT(*) FROM error_simulation WHERE error_id = ?", Integer.class, id);
+        int keptAfter = app.queryForObject("SELECT COUNT(*) FROM error_simulation", Integer.class);
+        check(left == 0 && keptAfter == kept, "값 없는 에러 " + id + " 는 지우고 나머지는 둔다", "0, " + kept, left + ", " + keptAfter);
+        check(fails(() -> app.update("INSERT INTO error_simulation (error_id, simulation_id, value, hold_seconds) VALUES (?, 101, NULL, 3)", id)),
+                "이제 값 없는 행은 거절된다", "거절", "");
+        StartupReport again = ctx.getBean(BootMigrations.class).runAll();
+        StartupReport.Step st = step(again, "Error simulation values");
+        check(st.getStatus() == StartupReport.Status.OK && st.getChanged() == 0, "다시 돌리면 바꿀 것이 없다", "OK 0",
+                st.getStatus() + " " + st.getChanged());
     }
 
     private void unicodeRoundTrip(ConfigurableApplicationContext ctx, JdbcTemplate app) {
