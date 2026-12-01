@@ -44,7 +44,8 @@ public class OPCAgentHandler extends MkHandler {
             }
             out.writeByte(sum & 0xff);
 
-            sendBuffer = out.copy();
+            // out 을 그대로 넘긴다. transmit 이 보낸 뒤 놓는다(copy 하면 풀에서 빌린 out 이 새어 LEAK 가 났다)
+            sendBuffer = out;
         }
     }
 }
