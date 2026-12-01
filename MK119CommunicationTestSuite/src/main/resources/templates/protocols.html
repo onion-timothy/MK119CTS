@@ -45,7 +45,8 @@
         .pd-row > span:first-child { color: var(--tblr-secondary); }
         .pd-row > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .pd-none { font-size: .82rem; color: var(--tblr-secondary); }
-        .pd-section { border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); min-height: 0; }
+        /* 남는 높이는 채우되(grow) 표보다 작아지지는 않는다(shrink 0) — 줄면 표가 테두리 밖으로 넘친다. 넘치는 만큼은 .pd-body 가 스크롤한다 */
+        .pd-section { flex: 1 0 auto; border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); }
         .pd-section > header { padding: .5rem .75rem; border-bottom: 1px solid var(--tblr-border-color); }
         .pd-section > header h6 { margin: 0; }
         .pd-section .table { margin: 0; font-size: .82rem; }

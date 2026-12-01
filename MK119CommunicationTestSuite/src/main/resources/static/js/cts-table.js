@@ -530,7 +530,32 @@
         }
         if (fitsRows) installFitCss();
         var footerExtra = 0;     // footer 가 맡은 나머지 px
+        var footerBias = 0;      // 계산과 실제 행 영역의 차이를 잰 보정 px (fitRows 끝에서 잰다)
         var rowsK = 0;
+
+        /** footer 위아래 여백을 합 extra 로 둔다. 바뀌었으면 true. */
+        function setFooterExtra(footer, extra) {
+            if (Math.abs(extra - footerExtra) <= 0.01) return false;
+            footerExtra = extra;
+            footer.style.paddingTop = (extra / 2) + 'px';
+            footer.style.paddingBottom = (extra / 2) + 'px';
+            return true;
+        }
+
+        /**
+         * 실제 행 영역 − k·h (CSS px, 소수). 가로 스크롤바는 뺀다.
+         * clientHeight 는 정수로 반올림돼 655.5 를 655 로 읽으므로 쓰지 않는다.
+         */
+        function rowAreaDiff(holder, k, h) {
+            return CtsZoom.rect(holder).height - (holder.offsetHeight - holder.clientHeight) - k * h;
+        }
+
+        /**
+         * 행 영역이 맞았는가. 표 높이가 766.5 처럼 소수면 Tabulator 가 머리글+footer 를 내림해서
+         * 행 영역도 소수가 되고, 정확히 k·h 로는 못 맞춘다. 그때는 빈 띠가 생기는 쪽(+) 대신
+         * 마지막 행이 1px 미만 잘리는 쪽(−)을 고른다 — 빈 띠는 선이 두 겹으로 보이고 잘림은 티가 안 난다.
+         */
+        function rowAreaFits(d) { return d > -1 && d <= 0.1; }
 
         /**
          * 행 영역 = k × h 로 맞춘다.
@@ -546,7 +571,9 @@
             var footer = el.querySelector('.tabulator-footer');
             if (!holder || !footer) return;
             // 높이는 모두 CSS px 로 잰다 — 큰 화면 배율에서 getBoundingClientRect 는 눈에 보이는 px 다 (js/cts-zoom.js)
-            var elH = Math.floor(CtsZoom.rect(el).height);
+            // 배율로 나누면 790 이 789.97 처럼 조금 모자라게 나온다. 그냥 내리면 1px 을 잃고, Tabulator 는
+            // 실제 높이(790)로 tableholder 를 잡아 마지막 행 밑에 1px 이 빈다. 그래서 0.05px 을 얹어 내린다
+            var elH = Math.floor(CtsZoom.rect(el).height + 0.05);
             if (elH <= 0) return;                      // 아직 안 보이는 표(모달 등)
 
             var hbar = holder.offsetHeight - holder.clientHeight;
@@ -560,20 +587,27 @@
             // 머리글+footer 를 정수로 만든다 — Tabulator 가 그 합을 내림해서 tableholder 를 잡는다.
             // 브라우저의 높이는 1/64px 단위라 정확히 정수를 노리면 106.98 처럼 모자라 1px 이 내려간다.
             // 그래서 0.05px 을 얹는다(내림하면 노린 정수가 된다)
-            var extra = (A - k * h) + (chrome - natural) + 0.05;
+            var base = (A - k * h) + (chrome - natural) + 0.05;
 
-            var resize = false;
-            if (Math.abs(extra - footerExtra) > 0.01) {
-                footerExtra = extra;
-                footer.style.paddingTop = (extra / 2) + 'px';
-                footer.style.paddingBottom = (extra / 2) + 'px';
-                resize = true;
-            }
+            var resize = setFooterExtra(footer, base + footerBias);
             if (el.style.getPropertyValue('--cts-row-h') !== h + 'px') {
                 el.style.setProperty('--cts-row-h', h + 'px');
             }
             el.classList.add('cts-fit-rows');
-            if (resize || Math.abs(holder.clientHeight - k * h) > 1) table.rowManager.adjustTableSize();
+            if (resize || !rowAreaFits(rowAreaDiff(holder, k, h))) table.rowManager.adjustTableSize();
+
+            // 계산은 추정이다. Tabulator 가 실제로 잡은 행 영역을 재서 어긋났으면 footer 여백을 정수 px 만큼
+            // 옮겨 한 번 더 맞춘다(여백이 n 늘면 행 영역이 n 준다). 보정값은 남겨 두어 다음 계산에도 쓴다
+            // — 매번 틀렸다 고쳤다 하지 않게
+            var d = rowAreaDiff(holder, k, h);
+            if (!rowAreaFits(d)) {
+                var n = Math.ceil(d - 0.1);
+                if (base + footerBias + n >= 0) {
+                    footerBias += n;
+                    setFooterExtra(footer, base + footerBias);
+                    table.rowManager.adjustTableSize();
+                }
+            }
 
             rowsK = k;
             if (table.getPageSize() !== k) setPageSize(k);
@@ -605,7 +639,7 @@
                 if (!holder || !holder.clientHeight) return false;
                 if (table.getPageSize() !== rowsK) return true;
                 var h = parseFloat(table.element.style.getPropertyValue('--cts-row-h')) || 0;
-                if (Math.abs(holder.clientHeight - rowsK * h) > 1) return true;
+                if (!rowAreaFits(rowAreaDiff(holder, rowsK, h))) return true;
             }
             return false;
         }
