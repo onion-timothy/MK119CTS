@@ -418,6 +418,10 @@ public class TestPlanValidator {
         if (target != null && device != null && device.getProtocol() == Protocol.XGT_PLC) {
             target = target.toUpperCase(Locale.ROOT);
         }
+        // 숫자 번지는 앞자리 0 을 뗀다(3_000 → 3_0). Simulation 도 같은 표기로 저장된다
+        if (target != null && device != null) {
+            target = ServerDataCells.normalizeAddress(device.getProtocol(), target);
+        }
         // EtherNet/IP target 은 태그 이름이다. 예전 형식의 접두어는 떼되, 타입 대조에는 쓴다
         String legacyPrefix = null;
         if (target != null && device != null && device.getProtocol() == Protocol.ETHERNET_IP) {
@@ -580,7 +584,8 @@ public class TestPlanValidator {
             Set<String> s = new HashSet<>();
             for (Simulation sim : simulationsOf(device.getId())) {
                 if (sim.getTarget() == null) continue;
-                s.add(device.getProtocol() == Protocol.ETHERNET_IP ? EthernetIPTypes.tagOf(sim.getTarget()) : sim.getTarget());
+                s.add(device.getProtocol() == Protocol.ETHERNET_IP ? EthernetIPTypes.tagOf(sim.getTarget())
+                        : ServerDataCells.normalizeAddress(device.getProtocol(), sim.getTarget()));
             }
             return s;
         }

@@ -137,6 +137,17 @@ public class BootMigrations {
         run("EtherNet/IP simulation targets",
                 Arrays.asList("devices.protocol", "simulations.target", "simulations.policies"),
                 () -> Outcome.count(simulationService.migrateEthernetIpTargets(), "simulation target(s)"));
+        // 숫자 번지의 앞자리 0(3_000 → 3_0). 화면·lock 이 칸을 이름으로 찾는다. 장비가 뜨기 전에 해야 한다
+        run("Zero-padded address targets",
+                Arrays.asList("devices.protocol", "simulations.target", "test_plan_actions.device_id", "test_plan_actions.target"),
+                () -> {
+                    int sims = simulationService.migrateAddressTargets();
+                    int actions = testPlanService.migrateAddressTargets();
+                    int n = sims + actions;
+                    return n == 0 ? Outcome.nothing()
+                            : Outcome.of(n, "Removed leading zeros from " + sims + " simulation target(s) and "
+                                    + actions + " test plan action target(s).");
+                });
 
         // 에러: 한 테이블에 모든 모드 칸 → 공통 errors + 모드 테이블(docs/ERROR_SCHEMA_REDESIGN.md §9).
         // 옛 칸을 지워야 새 에러를 넣을 수 있다(옛 timeout·garbage_length 가 NOT NULL). 장비가 에러 스케줄을 걸기 전에 해야 한다

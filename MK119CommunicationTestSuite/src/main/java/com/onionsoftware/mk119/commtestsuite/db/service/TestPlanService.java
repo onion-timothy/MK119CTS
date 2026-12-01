@@ -4,11 +4,14 @@ import com.onionsoftware.mk119.commtestsuite.db.bean.TestPlan;
 import com.onionsoftware.mk119.commtestsuite.db.bean.TestPlanAction;
 import com.onionsoftware.mk119.commtestsuite.db.bean.TestPlanRun;
 import com.onionsoftware.mk119.commtestsuite.db.bean.TestPlanRunAction;
+import com.onionsoftware.mk119.commtestsuite.db.bean.converter.ProtocolIntegerConverter;
 import com.onionsoftware.mk119.commtestsuite.db.repository.TestPlanRepository;
 import com.onionsoftware.mk119.commtestsuite.db.repository.TestPlanRunActionRepository;
 import com.onionsoftware.mk119.commtestsuite.db.repository.TestPlanRunRepository;
 import com.onionsoftware.mk119.commtestsuite.db.schema.SchemaInspector;
+import com.onionsoftware.mk119.commtestsuite.enums.Protocol;
 import com.onionsoftware.mk119.commtestsuite.enums.TestPlanRunResult;
+import com.onionsoftware.mk119.commtestsuite.io.netty.serverData.ServerDataCells;
 import com.onionsoftware.mk119.commtestsuite.enums.TestPlanTrigger;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.LoggerFactory;
@@ -23,6 +26,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -273,6 +277,32 @@ public class TestPlanService {
         if (!schemaInspector.hasColumn("test_plan_actions", "skip_on_failure")) return -1;
         int n = jdbcTemplate.update("UPDATE test_plan_actions SET stop_on_failure = 1 - skip_on_failure");
         jdbcTemplate.execute("ALTER TABLE test_plan_actions DROP COLUMN skip_on_failure");
+        return n;
+    }
+
+    /**
+     * 기동 시 부른다. 앞자리 0 이 붙은 숫자 번지(3_000)로 저장된 Action 의 target 을 0 없는 표기로 고친다.
+     * Simulation 의 target 도 같은 기동 단계에서 고친다({@code SimulationService#migrateAddressTargets}).
+     *
+     * @return 고친 수
+     */
+    public int migrateAddressTargets() {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT a.id, a.target, d.protocol FROM test_plan_actions a JOIN devices d ON d.id = a.device_id");
+        int n = 0;
+        for (Map<String, Object> row : rows) {
+            Object target = row.get("target");
+            Object protocol = row.get("protocol");
+            if (target == null || !(protocol instanceof Number)) continue;
+            int pv = ((Number) protocol).intValue();
+            if (pv < 1 || pv > Protocol.values().length) continue;
+            String before = target.toString();
+            String after = ServerDataCells.normalizeAddress(new ProtocolIntegerConverter().convertToEntityAttribute(pv), before);
+            if (after.equals(before)) continue;
+            jdbcTemplate.update("UPDATE test_plan_actions SET target = ? WHERE id = ?", after, row.get("id"));
+            n++;
+            LoggerFactory.getLogger("testplan").info("Test plan action {} target {} -> {}", row.get("id"), before, after);
+        }
         return n;
     }
 

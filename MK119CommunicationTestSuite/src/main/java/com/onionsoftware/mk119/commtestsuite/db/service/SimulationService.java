@@ -10,6 +10,7 @@ import com.onionsoftware.mk119.commtestsuite.io.bacnet.BACnetService;
 import com.onionsoftware.mk119.commtestsuite.io.netty.IOServerInstances;
 import com.onionsoftware.mk119.commtestsuite.io.netty.serverData.EthernetIPTypes;
 import com.onionsoftware.mk119.commtestsuite.io.netty.serverData.ServerData;
+import com.onionsoftware.mk119.commtestsuite.io.netty.serverData.ServerDataCells;
 import com.onionsoftware.mk119.commtestsuite.io.netty.serverData.ServerDataChangeSource;
 import com.onionsoftware.mk119.commtestsuite.simulation.GroupedSimulationJob;
 import com.onionsoftware.mk119.commtestsuite.simulation.JitteredTrigger;
@@ -183,7 +184,7 @@ public class SimulationService {
 
     public void insertSimulation(Simulation simulation) {
         Device device = deviceService.getDevice(simulation.getDevice().getId());
-        normalizeEthernetIp(simulation, device);
+        normalizeTarget(simulation, device);
         simulationRepository.save(simulation);
         startSimulation(device, simulation);
         reindexDevice(device.getId());
@@ -194,7 +195,7 @@ public class SimulationService {
      * (batchInsert 가 simulation 수천 건을 넣을 때 SELECT 수천 회를 없앤다)
      */
     public void insertSimulation(Simulation simulation, Device device) {
-        normalizeEthernetIp(simulation, device);
+        normalizeTarget(simulation, device);
         simulationRepository.save(simulation);
         startSimulation(device, simulation);
     }
@@ -226,7 +227,7 @@ public class SimulationService {
         // 요청 본문의 device 는 보통 id 만 실려 와 protocol 을 모른다
         Device full = (device == null || device.getProtocol() != null || device.getId() == null)
                 ? device : deviceService.getDevice(device.getId());
-        normalizeEthernetIp(simulation, full);
+        normalizeTarget(simulation, full);
 
         Simulation updated = simulationRepository.save(simulation);
 
@@ -282,6 +283,55 @@ public class SimulationService {
         for (Simulation simulation : simulations) {
             stopSimulation(simulation);
         }
+    }
+
+    // ── 저장할 target 표기 ───────────────────────────────────────────────
+
+    /**
+     * 저장 전에 target 을 맞춘다. 숫자 번지의 앞자리 0 을 떼고({@link ServerDataCells#normalizeAddress}),
+     * EtherNet/IP 예전 형식이면 태그 이름 + data_type 으로 옮긴다({@link #normalizeEthernetIp}).
+     *
+     * @return 바꿨으면 true
+     */
+    public static boolean normalizeTarget(Simulation simulation, Device device) {
+        boolean changed = normalizeAddress(simulation, device);
+        return normalizeEthernetIp(simulation, device) || changed;
+    }
+
+    /**
+     * 숫자 번지의 앞자리 0 을 뗀다(3_000 → 3_0). 화면·lock·색인이 칸을 이름으로 찾으므로
+     * 같은 번지는 한 가지 이름이어야 한다.
+     *
+     * @return 바꿨으면 true
+     */
+    public static boolean normalizeAddress(Simulation simulation, Device device) {
+        if (simulation == null || device == null || simulation.getTarget() == null) return false;
+        String after = ServerDataCells.normalizeAddress(device.getProtocol(), simulation.getTarget());
+        if (after.equals(simulation.getTarget())) return false;
+        simulation.setTarget(after);
+        return true;
+    }
+
+    /**
+     * 기동 시 한 번 부른다. 앞자리 0 이 붙은 번지로 저장된 Simulation 을 0 없는 표기로 고친다.
+     * 장비가 뜨기 전에 불러야 색인이 처음부터 고친 이름으로 만들어진다.
+     *
+     * @return 고친 수
+     */
+    public int migrateAddressTargets() {
+        int n = 0;
+        for (Device device : deviceService.selectDevices()) {
+            for (Simulation s : simulationRepository.findSimulationsByDeviceId(device.getId())) {
+                String before = s.getTarget();
+                if (!normalizeAddress(s, device)) continue;
+                simulationRepository.save(s);
+                n++;
+                LoggerFactory.getLogger("simulation").info(
+                        "Simulation {} on device {}({}) target {} -> {}",
+                        s.getId(), device.getName(), device.getId(), before, s.getTarget());
+            }
+        }
+        return n;
     }
 
     // ── EtherNet/IP 태그 ─────────────────────────────────────────────────
@@ -369,7 +419,7 @@ public class SimulationService {
         for (Simulation s : orig) {
             Simulation simulation = s.clone();
             simulation.setDevice(device);
-            normalizeEthernetIp(simulation, device);
+            normalizeTarget(simulation, device);
             simulationRepository.save(simulation);
             if (simulation.getEnabled() == Simulation.ENABLED) {
                 startSimulation(device, simulation);
