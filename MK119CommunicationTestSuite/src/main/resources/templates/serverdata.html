@@ -372,13 +372,39 @@
             flex: 1 1 auto; min-height: 0; padding: 0; overflow: hidden;
             display: flex; flex-direction: column; gap: 8px;
         }
-        /* 한 카드 안에 표가 여럿인 경우(BACnet). 표마다 소제목 한 줄 */
         .sd-subtable { display: flex; flex-direction: column; min-height: 0; }
-        .sd-subtitle {
-            flex: 0 0 auto; padding: 3px 10px;
-            font-size: .75rem; font-weight: 600; color: #6c757d;
-            background: #fafbfc; border-bottom: 1px solid #f1f3f5;
+        /* 표 안의 중간 머리글 행(BACnet 의 Input/Output/Value). 데이터 행과 같은 높이라
+           쪽당 행 수(k×h)에 그대로 들어간다. 지브라·호버를 받지 않는다 */
+        .cts-tabulator .tabulator-row.sd-section-row,
+        .cts-tabulator .tabulator-row.tabulator-row-even.sd-section-row,
+        .cts-tabulator .tabulator-row.sd-section-row:hover {
+            background-color: #f1f3f5 !important; cursor: default;
         }
+        .cts-tabulator .tabulator-row.sd-section-row .tabulator-cell {
+            border-right: none; font-size: .75rem; font-weight: 600; color: #495057;
+            text-transform: uppercase; letter-spacing: .03em;
+        }
+        /* 하단 줄 왼쪽의 중간 머리글 바로 가기. 쪽 넘김 버튼과 같은 높이라 footer 높이가 변하지 않는다.
+           지금 쪽에 보이는 쓰임은 테두리로만 표시한다 — 채운 파랑은 쪽 번호의 몫이다 */
+        .sd-jump { display: flex; gap: 4px; white-space: nowrap; }
+        .sd-jump.is-hidden { display: none; }
+        /* 카드가 좁으면 바로 가기와 쪽 넘김이 한 줄에 안 들어간다. 줄을 늘리면 행 맞춤이 흔들리므로
+           쪽 넘김을 줄인다 — 먼저 First/Last, 더 좁으면 쪽 번호(지금 위치는 바로 가기 표시가 알려 준다) */
+        .sd-table .tabulator-footer { container: sdfoot / inline-size; }
+        @container sdfoot (max-width: 640px) {
+            .sd-jump:not(.is-hidden) ~ .tabulator-paginator .tabulator-page[data-page="first"],
+            .sd-jump:not(.is-hidden) ~ .tabulator-paginator .tabulator-page[data-page="last"] { display: none; }
+        }
+        @container sdfoot (max-width: 480px) {
+            .sd-jump:not(.is-hidden) ~ .tabulator-paginator .tabulator-pages { display: none !important; }
+        }
+        .sd-jump-btn {
+            margin: 0; padding: 8px 10px; border: 1px solid #dee2e6; border-radius: 3px;
+            background: #fff; color: #495057; font: inherit; line-height: inherit; cursor: pointer;
+            transition: background-color 0.12s ease;
+        }
+        .sd-jump-btn:hover { background-color: #eef5ff; border-color: #b8dcff; }
+        .sd-jump-btn.is-current { border-color: #007bff; color: #007bff; }
         .sd-card-badge { font-size: .72rem; color: #868e96; font-weight: 500; white-space: nowrap; }
 
         .sd-main .card-header.collapsible { cursor: pointer; user-select: none; }
@@ -811,6 +837,9 @@
         $('#devName').text(device.name || '');
         $('#devProtocol').text(device.protocol || '');
         $('#devAddr').text((device.transport || '') + ' ' + (device.host || '') + ':' + (device.port || ''));
+        // 편집기와 Server Data 는 같은 장비의 두 면이라 서로 바로 오간다
+        $('#pageLinks').append($('<a>').attr('href', '/editDevice/' + deviceId)
+            .append('<i class="fas fa-pen me-1"></i>', document.createTextNode('Edit device')));
     }
 
     function setStatus(cls, text) {
@@ -2551,7 +2580,9 @@
         ]);
     }
     function rowLockFormatter(row) {
-        if (row.getData().locked) row.getElement().classList.add('sd-locked-cell');
+        const d = row.getData();
+        row.getElement().classList.toggle('sd-section-row', !!d.section);
+        if (d.locked) row.getElement().classList.add('sd-locked-cell');
         else row.getElement().classList.remove('sd-locked-cell');
     }
 
@@ -2853,8 +2884,13 @@
 
     /**
      * BACnet 은 object type 이 세 갈래(binary/analog/multi-state) × 세 쓰임(input/output/value)이다.
+     * 갈래마다 카드·표 하나를 두고, 쓰임은 표 안의 중간 머리글 행으로 나눈다 — 쓰임마다 표를
+     * 따로 두면 표 9개의 최소 높이 합이 세로 화면을 넘어 화면 전체가 스크롤했다.
+     * 중간 머리글은 Tabulator 의 groupBy 가 아니라 데이터 행이다. groupBy 의 머리글은 쪽당 행 수에
+     * 들지 않아 쪽마다 높이가 달라지고, 행 영역 = k×h 규칙을 깨뜨린다.
      * 자리가 곧 타입이라 Type 열을 두지 않고, Instance 만 숫자로 보여 준다.
-     * 해석 안 되는 target(검증이 생기기 전의 옛 데이터)은 어느 카드에도 넣지 않는다.
+     * 빈 쓰임은 머리글도 그리지 않는다. 해석 안 되는 target(검증이 생기기 전의 옛 데이터)은
+     * 어느 카드에도 넣지 않는다.
      */
     function sdBacnetCards(p, locks) {
         const bucket = {};
@@ -2876,25 +2912,34 @@
         });
         return SD_BAC_GROUPS.map(function (g) {
             let count = 0;
-            const tables = SD_BAC_KINDS.map(function (kind) {
-                const rows = (bucket[g.key + '_' + kind] || []).sort(function (a, b) {
+            const rows = [];
+            SD_BAC_KINDS.forEach(function (kind) {
+                const objs = (bucket[g.key + '_' + kind] || []).sort(function (a, b) {
                     return a.instance - b.instance;
                 });
-                count += rows.length;
-                return {
-                    key: 'bac_' + g.key + '_' + kind,
-                    title: kind.charAt(0).toUpperCase() + kind.slice(1),
+                if (!objs.length) return;
+                count += objs.length;
+                // target 은 표의 index 라 유일해야 한다. 공백이 든 '#section ...' 은 BACnet target 이 될 수 없다
+                rows.push({ target: '#section ' + kind, section: true,
+                            sim: kind.charAt(0).toUpperCase() + kind.slice(1),
+                            instance: null, value: null, display: '', locked: false, source: null });
+                Array.prototype.push.apply(rows, objs);
+            });
+            return {
+                key: g.key, title: g.title, badge: count + ' object' + (count === 1 ? '' : 's'),
+                tables: [{
+                    key: 'bac_' + g.key,
                     columns: CtsTable.columns([
                         { title: 'Simulation', field: 'sim', kind: 'text', headerSort: false },
                         { title: 'Instance', field: 'instance', kind: 'number', headerSort: false },
                         sdValueColumn(), sdSourceColumn()
                     ]),
                     rows: rows,
+                    jump: true,                 // 하단 줄에 중간 머리글 바로 가기
                     placeholder: 'No objects',
                     hint: 'BACnet present value (numeric)'
-                };
-            });
-            return { key: g.key, title: g.title, badge: count + ' object' + (count === 1 ? '' : 's'), tables: tables };
+                }]
+            };
         });
     }
 
@@ -2978,7 +3023,6 @@
             const $body = $('<div class="card-body"></div>');
             card.tables.forEach(function (t) {
                 const $sub = $('<div class="sd-subtable"></div>');
-                if (t.title) $sub.append('<div class="sd-subtitle">' + escapeHtml(t.title) + '</div>');
                 $sub.append('<div id="tbl_' + t.key + '" class="cts-tabulator sd-table"></div>');
                 $body.append($sub);
             });
@@ -2988,9 +3032,8 @@
             // 표마다 '머리글 + 3행 + 쪽 넘김 줄' 은 있어야 한다. 그 합이 화면보다 크면
             // 그리드가 넘치고 .sd-main 이 세로로 스크롤한다 — 비율은 남는 높이에만 쓰인다.
             const n = card.tables.length;
-            const subtitleH = card.tables.filter(function (t) { return !!t.title; }).length * 22;
             $card[0].style.minHeight =
-                (n * SD_TABLE_MIN_H + subtitleH + (n - 1) * SD_SUBTABLE_GAP + 38) + 'px';
+                (n * SD_TABLE_MIN_H + (n - 1) * SD_SUBTABLE_GAP + 38) + 'px';
             card.el = $card[0];
         });
 
@@ -3017,11 +3060,72 @@
             pagination: true, paginationSize: 3, paginationButtonCount: 3,
             columns: spec.columns,
             rowFormatter: rowLockFormatter,
+            footerElement: spec.jump ? '<div class="sd-jump is-hidden"></div>' : false,
             placeholder: spec.placeholder || 'No data yet. Waiting for simulation or write…'
         });
         tables[spec.key] = table;
         CtsTable.attach(table, { rowH: SD_ROW_H });
-        table.on('rowDblClick', function (e, row) { sdOpenEdit(row.getData(), spec.hint); });
+        if (spec.jump) sdWireJump(table);
+        table.on('rowDblClick', function (e, row) {
+            if (row.getData().section) return;          // 중간 머리글 행
+            sdOpenEdit(row.getData(), spec.hint);
+        });
+    }
+
+    /**
+     * 중간 머리글(section 행)마다 하단 줄에 버튼을 두고, 누르면 그 쓰임의 첫 데이터 행이 든 쪽으로 간다.
+     * 머리글이 든 쪽이 아니다 — 머리글이 쪽의 마지막 행이면 그 쪽에는 값이 하나도 안 보인다.
+     * 쪽이 하나뿐이면 갈 데가 없으니 숨긴다(자리는 남겨 footer 높이를 흔들지 않는다).
+     * 지금 쪽에 데이터 행이 보이는 쓰임을 모두 표시한다 — 쪽이 쓰임 중간에서 시작하면 머리글이 안 보이고,
+     * 바로 가기로 온 쪽도 앞 쓰임의 끝에서 시작할 수 있다(쪽 경계는 행 수로만 정해진다).
+     * 쪽 크기는 CtsTable 이 창 높이에 맞춰 바꾸므로, 쪽 번호는 누를 때마다 행 위치에서 다시 센다.
+     */
+    function sdWireJump(table) {
+        let pending = false;
+        const refresh = function () {
+            if (pending) return;
+            pending = true;
+            requestAnimationFrame(function () { pending = false; sdRenderJump(table); });
+        };
+        ['tableBuilt', 'pageLoaded', 'pageSizeChanged', 'dataProcessed'].forEach(function (ev) {
+            table.on(ev, refresh);
+        });
+    }
+
+    function sdRenderJump(table) {
+        const box = table.element ? table.element.querySelector('.sd-jump') : null;
+        if (!box) return;
+        const size = table.getPageSize();
+        const rows = table.getRows('active');
+        const page = table.getPage() || 1;
+        const paged = typeof size === 'number' && size > 0;
+        const firstIdx = paged ? (page - 1) * size : 0;
+        const endIdx = paged ? firstIdx + size : rows.length;     // 이 쪽의 끝(포함 안 함)
+        const sections = [];
+        rows.forEach(function (r, i) {
+            const d = r.getData();
+            if (d.section) sections.push({ label: d.sim, idx: i });
+        });
+        sections.forEach(function (sec, i) {
+            const next = (i + 1 < sections.length) ? sections[i + 1].idx : rows.length;
+            sec.current = sec.idx + 1 < endIdx && next > firstIdx;   // 데이터 행 [idx+1, next)
+        });
+
+        const many = (table.getPageMax() || 1) > 1 && sections.length > 0;
+        box.classList.toggle('is-hidden', !many);
+        box.textContent = '';
+        sections.forEach(function (sec) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'sd-jump-btn' + (sec.current ? ' is-current' : '');
+            b.textContent = sec.label;
+            b.title = 'Go to ' + sec.label;
+            b.addEventListener('click', function () {
+                const k = table.getPageSize();
+                if (typeof k === 'number' && k > 0) table.setPage(Math.floor((sec.idx + 1) / k) + 1);
+            });
+            box.appendChild(b);
+        });
     }
 
     /**
@@ -3040,9 +3144,7 @@
             left -= share;
             const table = tables[key];
             if (!table || !table.element) return;
-            const sub = table.element.closest('.sd-subtable');
-            const title = sub ? sub.querySelector('.sd-subtitle') : null;
-            const h = Math.max(SD_TABLE_MIN_H, share - (title ? title.offsetHeight : 0));
+            const h = Math.max(SD_TABLE_MIN_H, share);
             if (table.element.style.height !== h + 'px') table.setHeight(h);
         });
     }

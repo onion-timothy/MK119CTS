@@ -14,7 +14,7 @@
 | 1 | Modbus, XGT 는 완성 | 손대지 않는다. 새 레이아웃 엔진은 이 둘을 **우회**한다 |
 | 2 | SNMP·EIP·OPC Agent·Generic 에 줄 만한 추가 정보가 있나 | **있다.** 공통 3열(Simulation / Type / Source)과 "등록만 되고 아직 안 쓰인 target" 행, 그리고 프로토콜마다 한 가지씩 (§5.3) |
 | 3 | MK RCU(Daeyun) 에 Generic 영역 추가, 가로 5:5 / 세로 1:1:2 | 카드 3개 + 레이아웃 엔진 (§5.1) |
-| 4 | BACnet 을 카드 3개 × 표 3개로 | Binary / Analog / Multi-state × Input / Output / Value (§5.2) |
+| 4 | BACnet 을 카드 3개 × 표 3개로 | Binary / Analog / Multi-state 카드마다 표 하나, Input / Output / Value 는 표 안의 중간 머리글 (§5.2) |
 
 3·4 는 같은 문제를 푼다 — **카드를 비율대로 배치하고 그 안의 표 높이를 정하는 공통 장치**가 없다는 것.
 그래서 §3 에 그 장치를 먼저 두고, §5 는 그 장치에 넘길 선언만 적는다.
@@ -53,7 +53,7 @@ GENERIC      fields:  {"1":71.0,"2":75.87317199245115}
 | `renderDaeyun` / `renderKeyValue` / `renderBACnet` | 카드·표를 손으로 짓는다 | **삭제**. 선언(§5)으로 대체 |
 | `renderXGT` / `renderSquareGrid` | XGT 아코디언 / Modbus 격자 | 그대로 |
 | `fitEntryCardHeight(table)` | 표 하나를 컨텐츠의 50% 로 | `sdLayout.apply()` 로 대체 |
-| `applyDeltaToRowTable(key, ...)` | `tables` 전부를 돌며 `getRow(target)` | **그대로 쓴다**. 표가 9개로 늘어도 target 이 유일하면 자동으로 맞는다 |
+| `applyDeltaToRowTable(key, ...)` | `tables` 전부를 돌며 `getRow(target)` | **그대로 쓴다**. 표가 늘어도 target 이 유일하면 자동으로 맞는다 |
 | `diffUpdate(key, rows)` | 바뀐 행만 `updateData` | 그대로. 표 key 만 늘어난다 |
 | `ServerData.indexedSimulations()` | 이 장비의 Simulation 색인 | **행 원천(registry)의 공급원** (§4) |
 
@@ -95,7 +95,7 @@ Daeyun 가로의 `['ai tx', 'di tx']` 가 요청한 5:5 다 — 왼쪽은 AI/DI 
   └ .card[style="grid-area: ai"]
       ├ .card-header            카드 제목 + 우측 배지(행 수·잠금 수)
       └ .card-body              display:flex; flex-direction:column; gap:8px
-          └ .sd-subtable        표가 여럿인 카드(BACnet)에서만. 소제목 줄 + 표
+          └ .sd-subtable        표 하나를 감싼다(카드 하나에 표가 여럿일 수 있다)
 ```
 
 JS 는 선언을 **CSS 변수 여섯 개**로 옮기기만 한다. 가로/세로 전환은 CSS 가 한다.
@@ -155,7 +155,8 @@ JS 는 선언을 **CSS 변수 여섯 개**로 옮기기만 한다. 가로/세로
 카드에 `min-height` 가 걸려 있으므로, 합이 쓸 수 있는 높이를 넘으면 그리드가 그만큼 늘어나고
 **`.sd-main` 이 세로로 스크롤**한다(`.is-focus.is-overflowing` 과 같은 방식).
 `fr` 비율은 남는 높이에만 적용된다 — 남는 높이가 0 이면 비율은 의미가 없다.
-세로 화면의 BACnet 이 바로 이 경우다: 카드 3개 × 최소 ~570px = 1710px 라 거의 항상 스크롤한다.
+(처음에는 BACnet 이 카드 3개 × 표 3개 = 최소 ~1710px 라 세로 화면에서 늘 스크롤했다.
+2026-11-17 카드마다 표 하나로 줄였다 — §5.2.)
 **"비율대로 나눈다"는 약속은 자리가 있을 때만 성립한다** — 이걸 숨기지 않고 스크롤로 드러낸다.
 
 ---
@@ -273,12 +274,13 @@ TX 프레임 정의(`device.communicationSettings.tx`)가 이미 화면에 들�
 ┌───────────┬───────────┬─────────────┐           ┌─────────────────┐
 │  Binary   │  Analog   │ Multi-state │           │     Binary      │ 1
 │ ┌───────┐ │ ┌───────┐ │ ┌─────────┐ │           ├─────────────────┤
-│ │Input  │1│ │Input  │1│ │Input    │1│           │     Analog      │ 1
-│ ├───────┤ │ ├───────┤ │ ├─────────┤ │           ├─────────────────┤
-│ │Output │1│ │Output │1│ │Output   │1│           │   Multi-state   │ 1
-│ ├───────┤ │ ├───────┤ │ ├─────────┤ │           └─────────────────┘
-│ │Value  │1│ │Value  │1│ │Value    │1│
-│ └───────┘ │ └───────┘ │ └─────────┘ │           (카드 안의 3표는 가로와 같게 1:1:1)
+│ │INPUT  │ │ │INPUT  │ │ │INPUT    │ │           │     Analog      │ 1
+│ │ bi0   │ │ │ ai0   │ │ │ msi0    │ │           ├─────────────────┤
+│ │OUTPUT │ │ │OUTPUT │ │ │OUTPUT   │ │           │   Multi-state   │ 1
+│ │ bo0   │ │ │ ao0   │ │ │ mso0    │ │           └─────────────────┘
+│ │VALUE  │ │ │VALUE  │ │ │VALUE    │ │
+│ │ bv0   │ │ │ av0   │ │ │ msv0    │ │           (카드마다 표 하나. 대문자 줄이 중간 머리글)
+│ └───────┘ │ └───────┘ │ └─────────┘ │
 └───────────┴───────────┴─────────────┘
     1fr         1fr          1fr
 ```
@@ -298,9 +300,20 @@ TX 프레임 정의(`device.communicationSettings.tx`)가 이미 화면에 들�
 - 다만 검증이 생기기 전에 들어온 옛 데이터는 `object` 가 `null` 로 올 수 있다. 이런 행은
   **화면에 표기하지 않고 조용히 뺀다** — 어느 카드에도 속하지 않는다 (§8-②).
   추적이 필요하면 서버 로그(`serverdata`)로 가린다. 화면은 등록 가능한 9종만 보여 준다.
-- 표 key 는 `bac_binary_input` 처럼 짓는다. `tables`/`allRows`/`displayFormatters` 에 그대로 등록하면
-  `applyDeltaToRowTable` 가 9개를 다 훑으므로 **실시간 갱신 코드는 손댈 것이 없다.**
-- 빈 표는 가운데 정렬 안내문(`No objects`)을 쓴다. 9개 중 여럿이 비는 것이 보통이다.
+- **카드마다 표 하나**다(key `bac_binary`·`bac_analog`·`bac_multistate`). Input / Output / Value 는
+  표 안의 **중간 머리글 행**으로 나눈다. 처음에는 쓰임마다 표를 따로 둬 9개였는데, 표마다 최소 높이가
+  있어 세로 화면에서 그 합(~1710px)이 넘쳐 화면 전체가 스크롤했다(2026-11-17 고침).
+- 중간 머리글은 Tabulator 의 `groupBy` 가 아니라 **데이터 행**(`section: true`, target `#section <kind>`)이다.
+  `groupBy` 의 머리글은 쪽당 행 수에 들지 않아 쪽마다 높이가 달라지고 행 영역 = k×h 규칙을 깬다.
+  데이터 행이면 높이가 같아 쪽 나눔에 그대로 들어간다. 대신 쪽이 쓰임 중간에서 넘어가면 다음 쪽 첫 줄에는
+  머리글이 다시 나오지 않는다. 머리글 행은 더블클릭 편집을 받지 않는다.
+- 하단 줄 왼쪽에 **중간 머리글 바로 가기**(`Input`·`Output`·`Value`)를 둔다. 누르면 그 쓰임의 첫 데이터 행이
+  든 쪽으로 간다(머리글이 쪽 끝에 걸리면 값이 안 보이므로 머리글 쪽이 아니다). 지금 쪽에 데이터 행이 보이는
+  쓰임은 테두리로 표시한다. 쪽이 하나뿐이면 숨긴다. 버튼은 쪽 넘김 버튼과 높이가 같아 footer 높이·행 맞춤이
+  변하지 않고, 카드가 좁으면 쪽 넘김 쪽을 줄인다(footer 폭 ≤640px: First/Last 숨김, ≤480px: 쪽 번호도 숨김).
+- 비어 있는 쓰임은 머리글 행도 그리지 않는다. 카드가 통째로 비면 가운데 정렬 안내문(`No objects`).
+- `tables`/`allRows`/`displayFormatters` 에 그대로 등록하므로 `applyDeltaToRowTable` 가 표를 다 훑는다 —
+  **실시간 갱신 코드는 손댈 것이 없다.**
 
 ### 5.3 SNMP / ETHERNET_IP / OPC_AGENT / GENERIC — 줄 만한 추가 정보
 
