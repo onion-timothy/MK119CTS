@@ -38,6 +38,7 @@ public abstract class MkUDPDecoder extends MessageToMessageDecoder<DatagramPacke
     @Override
     protected void decode(ChannelHandlerContext ctx, DatagramPacket msg, List<Object> out) throws Exception {
         rxCounter++;
+        target.markRx();
         handler.setSender(msg.sender());
         if(target.getDevice().isLogEnabled())
             ByteBufUtils.writeRXPacketLog(msg.content(), this.getClass().getSimpleName(), target.getPacketLogger());

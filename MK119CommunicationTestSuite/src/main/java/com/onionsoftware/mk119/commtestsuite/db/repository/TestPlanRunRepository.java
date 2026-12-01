@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 public interface TestPlanRunRepository extends JpaRepository<TestPlanRun, Long> {
@@ -19,6 +20,13 @@ public interface TestPlanRunRepository extends JpaRepository<TestPlanRun, Long> 
     List<TestPlanRun> findByPlan_IdOrderByIdDesc(Integer planId, Pageable pageable);
 
     List<TestPlanRun> findByResult(TestPlanRunResult result);
+
+    /** 끝난 실행, 최근 것부터 (모든 Plan). 대시보드가 읽는다. */
+    List<TestPlanRun> findByEndedAtIsNotNullOrderByIdDesc(Pageable pageable);
+
+    /** since 이후 시작한 실행의 결과별 개수. 행마다 [TestPlanRunResult, Long]. */
+    @Query("select r.result, count(r) from TestPlanRun r where r.startedAt >= :since group by r.result")
+    List<Object[]> countByResultSince(@Param("since") LocalDateTime since);
 
     /** 최근 것부터 센 id 목록. 보관 개수를 넘는 경계를 찾는 데 쓴다. */
     @Query("select r.id from TestPlanRun r where r.plan.id = :planId order by r.id desc")

@@ -15,6 +15,7 @@ import com.onionsoftware.mk119.commtestsuite.io.netty.serverData.ServerDataChang
 import com.onionsoftware.mk119.commtestsuite.simulation.GroupedSimulationJob;
 import com.onionsoftware.mk119.commtestsuite.simulation.JitteredTrigger;
 import com.onionsoftware.mk119.commtestsuite.simulation.SimulationJobFactory;
+import com.onionsoftware.mk119.commtestsuite.simulation.SimulationTelemetry;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
@@ -23,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -42,6 +44,7 @@ public class SimulationService {
     private final ThreadPoolTaskScheduler threadPoolTaskScheduler;
     private final DeviceService deviceService;
     private final SimulationJobFactory simulationJobFactory;
+    private final SimulationTelemetry simulationTelemetry;
     private final BACnetService bacnetService;
     /** stopOnControl 의 시간 정지를 ServerData lock 으로 걸기 위해 필요하다. */
     private final IOServerInstances ioServerInstances;
@@ -123,6 +126,7 @@ public class SimulationService {
 
             if (targetKey != null) {
                 GroupedSimulationJob groupJob = groupedJobs.get(targetKey);
+                simulationTelemetry.forget(groupJob.getDevice().getId(), simulation.getId());
                 if (groupJob.isEmpty()) {
                     ScheduledFuture<?> future = groupedSchedules.remove(targetKey);
                     if (future != null) {
@@ -268,6 +272,18 @@ public class SimulationService {
         stopDeviceSimulations(device_id);
         simulationRepository.deleteSimulationByDeviceId(device_id);
         reindexDevice(device_id);
+    }
+
+    /** 장비별로 돌고 있는 그룹의 주기(초) 목록, 짧은 것부터. 대시보드가 읽는다. */
+    public Map<Integer, List<Integer>> groupIntervalsByDevice() {
+        Map<Integer, List<Integer>> out = new HashMap<>();
+        synchronized (groupedJobs) {
+            for (GroupedSimulationJob job : groupedJobs.values()) {
+                out.computeIfAbsent(job.getDevice().getId(), k -> new ArrayList<>()).add(job.getInterval());
+            }
+        }
+        for (List<Integer> intervals : out.values()) Collections.sort(intervals);
+        return out;
     }
 
     public void startDeviceSimulations(Device device) {

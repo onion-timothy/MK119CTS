@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en" class="cts-fixed" data-bs-navbar-position="combined" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MK119 CTS</title>
+
+    <th:block th:replace="~{fragments/tabler :: assets}"></th:block>
+    <link rel="stylesheet" href="/css/cts-tabler.css">
+    <link rel="stylesheet" href="/plugins/tabulator/css/tabulator_bootstrap5.min.css">
+    <link rel="stylesheet" href="/css/cts-table.css">
+
+    <style>
+        /*
+         * 가로: 위 요약 숫자 한 줄, 아래 왼쪽 Device Status(남는 높이 전부), 오른쪽 Test Plans·Recent Warnings.
+         * 세로: 요약 숫자 3+2, Device Status 를 폭 전체로, 맨 아래에 Test Plans·Recent Warnings 를 나란히.
+         */
+        .db-grid {
+            flex: 1 1 auto; min-height: 0; display: grid; gap: var(--cts-page-gap);
+            grid-template-columns: minmax(0, 1fr) 420px;
+            grid-template-rows: auto minmax(0, 1.15fr) minmax(0, 1fr);
+            grid-template-areas:
+                "kpi kpi"
+                "dev plans"
+                "dev warn";
+        }
+        .db-kpis    { grid-area: kpi; display: grid; gap: var(--cts-page-gap); grid-template-columns: repeat(5, minmax(0, 1fr)); }
+        .db-devices { grid-area: dev; }
+        .db-plans   { grid-area: plans; }
+        .db-warn    { grid-area: warn; }
+        @media (orientation: portrait) {
+            .db-grid {
+                grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+                grid-template-rows: auto minmax(0, 1fr) minmax(0, 0.55fr);
+                grid-template-areas:
+                    "kpi kpi"
+                    "dev dev"
+                    "plans warn";
+            }
+            /* 다섯 칸을 3+2 로 — 6칸 격자에서 앞 셋은 2칸씩, 뒤 둘은 3칸씩 */
+            .db-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+            .db-kpis > :nth-child(-n+3) { grid-column: span 2; }
+            .db-kpis > :nth-child(n+4) { grid-column: span 3; }
+        }
+
+        /* 요약 숫자 */
+        .kpi { margin: 0; }
+        .kpi .card-body { padding: 10px 16px; }
+        .kpi-label { font-size: 11px; font-weight: 700; color: var(--tblr-secondary); text-transform: uppercase;
+            letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .kpi-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
+        .kpi-value { font-size: 26px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .kpi-value small { font-size: 14px; color: var(--tblr-secondary); font-weight: 400; }
+        .kpi-sub { font-size: 12px; color: var(--tblr-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .kpi.is-bad { box-shadow: inset 3px 0 0 #d63939; }
+        .kpi-spark { flex: 0 1 120px; min-width: 0; height: 28px; margin-bottom: 4px; }
+        .kpi-spark svg { display: block; width: 100%; height: 100%; }
+
+        /* Device Status */
+        .db-devices .card-actions { display: flex; align-items: center; gap: .5rem; }
+        .db-devices .form-switch { margin: 0; white-space: nowrap; font-size: 13px; }
+        .db-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+        .db-dot.BIND_FAILED, .db-dot.PORT_CLOSED, .db-dot.FAILING { background: #d63939; }
+        .db-dot.ERROR_INJECTING { background: #f76707; }
+        .db-dot.NO_TRAFFIC { background: #f59f00; }
+        .db-dot.STARTING { background: #4299e1; }
+        .db-dot.OK { background: #2fb344; }
+        .db-dot.DISABLED { background: #adb5bd; }
+        /* 칸 자체에 붙인다 — 칸 안에 span 을 두면 숫자가 옆 칸보다 2px 내려간다 */
+        .tabulator-cell.db-muted { color: #adb5bd; }
+        .tabulator-cell.db-red { color: #d63939; font-weight: 600; }
+        .tabulator-cell.db-orange { color: #f76707; font-weight: 600; }
+        .tabulator-row.db-disabled .tabulator-cell { color: #adb5bd; }
+        .tabulator-row.db-link { cursor: pointer; }
+        @container dbdev (max-width: 640px) { .db-devices #devSearch { width: 100px !important; } }
+        .db-devices { container-type: inline-size; container-name: dbdev; }
+
+        /* Test Plans · Recent Warnings 목록 */
+        .db-sec { font-size: 11px; font-weight: 700; color: var(--tblr-secondary); text-transform: uppercase; letter-spacing: .03em;
+            padding: 6px 16px; background: #fafbfc; border-bottom: 1px solid #eef0f2; }
+        .db-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 16px;
+            border-bottom: 1px solid #eef0f2; font-size: 13px; color: inherit; text-decoration: none; }
+        a.db-item:hover { background: #f6f8fb; }
+        .db-item .db-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .db-item .db-when { flex: 0 0 auto; color: var(--tblr-secondary); white-space: nowrap; }
+        .db-none { padding: 7px 16px; font-size: 13px; color: var(--tblr-secondary); border-bottom: 1px solid #eef0f2; }
+        .db-run { display: block; padding: 8px 16px; border-bottom: 1px solid #eef0f2; font-size: 13px; color: inherit; text-decoration: none; }
+        .db-run:hover { background: #f6f8fb; }
+        .db-bar { height: 6px; background: #eef0f2; border-radius: 3px; overflow: hidden; margin: 5px 0 3px; }
+        .db-bar > div { height: 100%; background: #206bc4; transition: width .3s ease; }
+        .db-plans .card-body, .db-warn .card-body { display: flex; flex-direction: column; }
+        .db-log { font-family: var(--tblr-font-monospace); font-size: 12px; padding: 5px 16px; border-bottom: 1px solid #f1f3f5;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .db-log .t { color: #9aa0ac; margin-right: 8px; }
+        .db-log .lv { display: inline-block; width: 44px; font-weight: 700; }
+        .db-log .lv.ERROR { color: #d63939; }
+        .db-log .lv.WARN { color: #f59f00; }
+        #updatedAt.is-bad { color: #d63939; }
+    </style>
+</head>
+<body>
+<div class="page">
+    <th:block th:replace="~{fragments/tabler :: sidebar('dashboard')}"></th:block>
+    <th:block th:replace="~{fragments/tabler :: navbar('Dashboard', ~{::#pageActions})}"></th:block>
+    <!--/* 상단 바로 옮겨 그려진다. 이 자리에서는 지워진다 */-->
+    <div th:remove="all">
+        <div id="pageActions" class="nav-item">
+            <span id="updatedAt" class="text-secondary small"><i class="fas fa-sync-alt"></i> Loading…</span>
+        </div>
+    </div>
+
+    <div class="page-wrapper">
+        <div class="page-body">
+            <div class="db-grid">
+
+                <div class="db-kpis">
+                    <div class="card kpi"><div class="card-body">
+                        <div class="kpi-label">Servers listening</div>
+                        <div class="kpi-value" id="kpiListening">–</div>
+                        <div class="kpi-sub" id="kpiListeningSub">&nbsp;</div>
+                    </div></div>
+                    <div class="card kpi"><div class="card-body">
+                        <div class="kpi-label">Connected clients</div>
+                        <div class="kpi-value" id="kpiClients">–</div>
+                        <div class="kpi-sub" id="kpiClientsSub">&nbsp;</div>
+                    </div></div>
+                    <div class="card kpi" id="kpiProblemsCard"><div class="card-body">
+                        <div class="kpi-label">Problems</div>
+                        <div class="kpi-value" id="kpiProblems">–</div>
+                        <div class="kpi-sub" id="kpiProblemsSub">&nbsp;</div>
+                    </div></div>
+                    <div class="card kpi"><div class="card-body">
+                        <div class="kpi-label">Value simulation updates</div>
+                        <div class="kpi-row">
+                            <div class="kpi-value" id="kpiUpdates">–</div>
+                            <div class="kpi-spark" id="kpiSpark"></div>
+                        </div>
+                        <div class="kpi-sub" id="kpiUpdatesSub">&nbsp;</div>
+                    </div></div>
+                    <div class="card kpi"><div class="card-body">
+                        <div class="kpi-label">Test plan runs (24h)</div>
+                        <div class="kpi-value" id="kpiRuns">–</div>
+                        <div class="kpi-sub" id="kpiRunsSub">&nbsp;</div>
+                    </div></div>
+                </div>
+
+                <div class="card cts-card db-devices">
+                    <div class="card-header">
+                        <h3 class="card-title">Device Status</h3>
+                        <div class="card-actions ms-auto">
+                            <label class="form-check form-switch" title="Show only devices that need attention">
+                                <input class="form-check-input" type="checkbox" id="devProblemsOnly">
+                                <span class="form-check-label">Problems only</span>
+                            </label>
+                            <select id="devGroup" class="form-select form-select-sm" style="width:auto;">
+                                <option value="">All groups</option>
+                            </select>
+                            <input id="devSearch" type="search" class="form-control form-control-sm" placeholder="Search..." style="width:140px; min-width:0;">
+                        </div>
+                    </div>
+                    <div class="card-body p-0">
+                        <div id="deviceTable" class="cts-tabulator"></div>
+                    </div>
+                </div>
+
+                <div class="card cts-card db-plans">
+                    <div class="card-header">
+                        <h3 class="card-title">Test Plans</h3>
+                        <div class="card-actions ms-auto">
+                            <a href="/testplans" class="btn btn-sm btn-outline-secondary">Open</a>
+                        </div>
+                    </div>
+                    <div class="card-body p-0" id="plansBody"></div>
+                </div>
+
+                <div class="card cts-card db-warn">
+                    <div class="card-header">
+                        <h3 class="card-title">Recent Warnings</h3>
+                        <div class="card-actions ms-auto">
+                            <a href="/settings" class="btn btn-sm btn-outline-secondary">All logs</a>
+                        </div>
+                    </div>
+                    <div class="card-body p-0" id="warnBody"></div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+</div>
+
+<th:block th:replace="~{fragments/tabler :: scripts}"></th:block>
+<script src="/plugins/tabulator/js/tabulator.min.js"></script>
+<script src="/js/cts-table.js"></script>
+<script>
+    (function () {
+        'use strict';
+
+        const POLL_MS = 2000;
+        const ROW_H = 40;
+        let table = null;
+        let lastOkAt = 0;
+        let groupsKey = '';
+
+        // ── 문자열 도우미 ─────────────────────────────────────────────
+
+        function esc(s) {
+            return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+            });
+        }
+
+        /** 65000 → "1m 5s" */
+        function duration(ms) {
+            const s = Math.floor(ms / 1000);
+            if (ms < 10000) return (ms / 1000).toFixed(1) + 's';
+            if (s < 60) return s + 's';
+            const m = Math.floor(s / 60);
+            if (m < 60) return m + 'm ' + (s % 60) + 's';
+            const h = Math.floor(m / 60);
+            if (h < 24) return h + 'h ' + (m % 60) + 'm';
+            return Math.floor(h / 24) + 'd ' + (h % 24) + 'h';
+        }
+
+        /** 흐린 글자·빨간 글자는 칸에 class 로 단다. 칸은 다시 쓰이므로 매번 둘 다 정한다 */
+        function tone(cell, cls, text) {
+            const el = cell.getElement();
+            el.classList.toggle('db-muted', cls === 'muted');
+            el.classList.toggle('db-red', cls === 'red');
+            el.classList.toggle('db-orange', cls === 'orange');
+            return text;
+        }
+
+        function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+
+        function num(n) { return Number(n).toLocaleString('en-US'); }
+
+        function rate(v) { return v >= 10 ? num(Math.round(v)) : (Math.round(v * 10) / 10).toString(); }
+
+        function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+        /** 오늘이면 14:00, 내일이면 Tomorrow 02:00, 그 밖은 11-20 02:00 */
+        function when(ms, withSeconds) {
+            const d = new Date(ms);
+            const now = new Date();
+            const time = pad(d.getHours()) + ':' + pad(d.getMinutes()) + (withSeconds ? ':' + pad(d.getSeconds()) : '');
+            const day = function (x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+            const diff = Math.round((day(d) - day(now)) / 86400000);
+            if (diff === 0) return time;
+            if (diff === 1) return 'Tomorrow ' + time;
+            if (diff === -1) return 'Yesterday ' + time;
+            return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + time;
+        }
+
+        // ── 요약 숫자 ───────────────────────────────────────────────
+
+        function renderKpis(data) {
+            const devs = data.devices;
+            const withServer = devs.filter(function (d) { return d.status !== 'DISABLED' && d.hasServer; });
+            const listening = withServer.filter(function (d) { return d.listening; }).length;
+            const disabled = devs.filter(function (d) { return d.status === 'DISABLED'; }).length;
+            $('#kpiListening').html(listening + ' <small>/ ' + withServer.length + ' enabled</small>');
+            $('#kpiListeningSub').text(plural(devs.length, 'device') + ' · ' + disabled + ' disabled');
+
+            let clients = 0, clientDevs = 0;
+            devs.forEach(function (d) { if (d.clients) { clients += d.clients; clientDevs++; } });
+            $('#kpiClients').text(num(clients));
+            $('#kpiClientsSub').text('on ' + plural(clientDevs, 'device') + ' (TCP)');
+
+            const problems = devs.filter(function (d) { return d.problem; });
+            const byLabel = {};
+            const order = [];
+            problems.forEach(function (d) {
+                if (!(d.statusLabel in byLabel)) { byLabel[d.statusLabel] = 0; order.push(d.statusLabel); }
+                byLabel[d.statusLabel]++;
+            });
+            $('#kpiProblems').text(problems.length);
+            $('#kpiProblemsSub').text(problems.length
+                ? order.map(function (l) { return byLabel[l] + ' ' + l.toLowerCase(); }).join(' · ')
+                : 'All devices OK');
+            $('#kpiProblemsCard').toggleClass('is-bad', problems.length > 0);
+
+            const sim = data.simulation;
+            $('#kpiUpdates').html(rate(sim.updatesPerSec) + ' <small>/s</small>');
+            $('#kpiUpdatesSub').text(plural(sim.groups, 'group') + ' running · last 10 min');
+            renderSpark(sim.history, sim.bucketMs);
+
+            const tp = data.testPlans;
+            $('#kpiRuns').html(num(tp.runs24h) + (tp.failed24h ? ' <small>· ' + tp.failed24h + ' failed</small>' : ''));
+            $('#kpiRunsSub').text(tp.running.length + ' running now · ' + tp.scheduled + ' scheduled');
+        }
+
+        /** 한 계열 추이선. 마우스를 올리면 가장 가까운 칸의 값과 시각을 보여 준다. */
+        function renderSpark(history, bucketMs) {
+            const box = document.getElementById('kpiSpark');
+            if (!history || history.length < 2) { box.innerHTML = ''; return; }
+            const W = 120, H = 28;
+            const max = Math.max.apply(null, history.concat([1]));
+            const x = function (i) { return (i / (history.length - 1)) * W; };
+            const y = function (v) { return 2 + (1 - v / max) * (H - 4); };
+            const pts = history.map(function (v, i) { return x(i).toFixed(1) + ',' + y(v).toFixed(1); }).join(' ');
+            box.innerHTML =
+                '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
+                '<polyline points="' + pts + '" fill="none" stroke="#206bc4" stroke-width="1.5" ' +
+                'vector-effect="non-scaling-stroke" stroke-linejoin="round"/>' +
+                '<circle r="2.5" fill="#206bc4" style="display:none"/></svg>';
+            const svg = box.firstChild;
+            const dot = svg.querySelector('circle');
+            svg.onmousemove = function (e) {
+                const r = svg.getBoundingClientRect();
+                const i = Math.max(0, Math.min(history.length - 1, Math.round((e.clientX - r.left) / r.width * (history.length - 1))));
+                dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(history[i])); dot.style.display = '';
+                const ago = (history.length - 1 - i) * bucketMs;
+                box.title = rate(history[i]) + ' updates/s · ' + (ago ? duration(ago) + ' ago' : 'now');
+            };
+            svg.onmouseleave = function () { dot.style.display = 'none'; };
+        }
+
+        // ── Device Status ──────────────────────────────────────────
+
+        function buildTable() {
+            table = new Tabulator('#deviceTable', {
+                data: [],
+                index: 'id',
+                layout: 'fitData',
+                height: '100%',
+                renderVertical: 'basic',
+                pagination: true,
+                paginationSize: 10,
+                placeholder: 'No devices',
+                // Tabulator 는 마지막 기준을 1순위로 쓴다 — 상태(심각한 순) 다음 이름
+                initialSort: [
+                    { column: 'name', dir: 'asc' },
+                    { column: 'statusRank', dir: 'asc' }
+                ],
+                rowFormatter: function (row) {
+                    const d = row.getData();
+                    row.getElement().classList.toggle('db-disabled', d.status === 'DISABLED');
+                    row.getElement().classList.toggle('db-link', !!d.hasServer);
+                },
+                columns: CtsTable.columns([
+                    // 프로토콜은 Devices 화면에 있다. 여기선 폭을 아끼려고 툴팁으로만 보인다
+                    {
+                        title: 'Device', field: 'name', kind: 'text',
+                        tooltip: function (e, cell) {
+                            const d = cell.getRow().getData();
+                            return d.name + ' · ' + d.protocol + (d.group ? ' · ' + d.group : '');
+                        }
+                    },
+                    {
+                        title: 'Status', field: 'statusRank', kind: 'text',
+                        formatter: function (cell) {
+                            const d = cell.getRow().getData();
+                            return '<span class="db-dot ' + esc(d.status) + '"></span>' + esc(d.statusLabel);
+                        },
+                        tooltip: function (e, cell) { return cell.getRow().getData().detail || ''; }
+                    },
+                    {
+                        title: 'Clients', field: 'clients', kind: 'number',
+                        sorter: 'number',
+                        formatter: function (cell) {
+                            const v = cell.getValue();
+                            return v == null ? tone(cell, 'muted', '–') : tone(cell, v === 0 ? 'muted' : '', num(v));
+                        }
+                    },
+                    {
+                        title: 'Last RX', field: 'lastRxAgoMs', kind: 'number',
+                        sorter: function (a, b) { return (a == null ? Infinity : a) - (b == null ? Infinity : b); },
+                        formatter: function (cell) {
+                            const d = cell.getRow().getData();
+                            const v = cell.getValue();
+                            if (!d.hasServer || d.status === 'DISABLED') return tone(cell, 'muted', '–');
+                            if (v == null) return tone(cell, 'muted', 'Never');
+                            return tone(cell, '', duration(v) + ' ago');
+                        }
+                    },
+                    {
+                        title: 'Groups', field: 'simGroups', kind: 'number',
+                        headerTooltip: 'Value simulation groups running (one per interval)',
+                        formatter: function (cell) {
+                            const v = cell.getValue();
+                            return tone(cell, v ? '' : 'muted', String(v || 0));
+                        },
+                        tooltip: function (e, cell) {
+                            const list = cell.getRow().getData().simIntervals || [];
+                            return list.length ? 'Every ' + list.map(function (s) { return s + 's'; }).join(', ') : '';
+                        }
+                    },
+                    {
+                        title: 'Failing', field: 'simFailing', kind: 'number',
+                        headerTooltip: 'Value simulations whose last run failed',
+                        formatter: function (cell) {
+                            const v = cell.getValue();
+                            return tone(cell, v ? 'red' : 'muted', num(v || 0));
+                        },
+                        tooltip: function (e, cell) {
+                            const d = cell.getRow().getData();
+                            return d.status === 'FAILING' ? d.detail : '';
+                        }
+                    },
+                    {
+                        title: 'Updates/s', field: 'simUpdatesPerSec', kind: 'number',
+                        headerTooltip: 'Value simulation updates per second (last 60 s)',
+                        formatter: function (cell) {
+                            const v = cell.getValue();
+                            return tone(cell, v ? '' : 'muted', v ? rate(v) : '0');
+                        }
+                    },
+                    {
+                        title: 'Error sim', field: 'error', kind: 'text',
+                        sorter: function (a, b) { return (a ? 0 : 1) - (b ? 0 : 1); },
+                        formatter: function (cell) {
+                            const e = cell.getValue();
+                            if (!e) return tone(cell, 'muted', '–');
+                            return tone(cell, 'orange', esc(e.mode) + ' ' + duration(e.remainingMs));
+                        }
+                    }
+                ])
+            });
+            CtsTable.attach(table, { rowH: ROW_H });
+            table.on('rowClick', function (e, row) {
+                const d = row.getData();
+                if (d.hasServer) location.href = '/devices/' + d.id + '/serverdata';
+            });
+            table.on('tableBuilt', applyFilter);
+
+            $('#devProblemsOnly, #devGroup').on('change', applyFilter);
+            $('#devSearch').on('input', applyFilter);
+        }
+
+        function applyFilter() {
+            const problemsOnly = $('#devProblemsOnly').is(':checked');
+            const group = $('#devGroup').val();
+            const q = ($('#devSearch').val() || '').trim().toLowerCase();
+            table.setFilter(function (d) {
+                if (problemsOnly && !d.problem) return false;
+                if (group && d.group !== group) return false;
+                if (q && (d.name || '').toLowerCase().indexOf(q) < 0 && String(d.protocol).toLowerCase().indexOf(q) < 0) return false;
+                return true;
+            });
+        }
+
+        function renderGroups(devs) {
+            const names = [];
+            devs.forEach(function (d) { if (d.group && names.indexOf(d.group) < 0) names.push(d.group); });
+            names.sort();
+            const key = names.join('\u0000');
+            if (key === groupsKey) return;
+            groupsKey = key;
+            const sel = $('#devGroup');
+            const current = sel.val();
+            sel.find('option:not(:first)').remove();
+            names.forEach(function (n) { sel.append($('<option>').val(n).text(n)); });
+            sel.val(names.indexOf(current) >= 0 ? current : '');
+        }
+
+        // ── Test Plans ─────────────────────────────────────────────
+
+        function renderPlans(tp) {
+            let h = '<div class="db-sec">Running</div>';
+            if (!tp.running.length) h += '<div class="db-none">Nothing is running.</div>';
+            tp.running.forEach(function (r) {
+                const done = Math.min(r.nextAction, r.totalActions);
+                const pct = r.totalActions ? Math.round(done / r.totalActions * 100) : 0;
+                const next = r.nextAt ? Math.max(0, r.nextAt - Date.now()) : null;
+                h += '<a class="db-run" href="/testplans">' +
+                    '<div class="d-flex justify-content-between gap-2"><b class="text-truncate">' + esc(r.name) + '</b>' +
+                    '<span class="text-secondary text-nowrap">Action ' + done + ' / ' + r.totalActions + '</span></div>' +
+                    '<div class="db-bar"><div style="width:' + pct + '%"></div></div>' +
+                    '<div class="text-secondary small">Started ' + when(r.startedAt) + ' · ' + esc(titleCase(r.trigger)) +
+                    (next != null ? ' · next in ' + duration(next) : '') + '</div></a>';
+            });
+
+            h += '<div class="db-sec">Up next</div>';
+            if (!tp.upNext.length) h += '<div class="db-none">No plan is scheduled.</div>';
+            tp.upNext.forEach(function (p) {
+                h += '<a class="db-item" href="/testplans"><span class="db-name">' + esc(p.name) + '</span>' +
+                    '<span class="db-when">' + when(p.nextRunAt, true) + '</span></a>';
+            });
+
+            h += '<div class="db-sec">Recent runs</div>';
+            if (!tp.recent.length) h += '<div class="db-none">No runs yet.</div>';
+            tp.recent.forEach(function (r) {
+                h += '<a class="db-item" href="/testplans"><span class="db-name">' + esc(r.name) + '</span>' +
+                    '<span class="db-when">' + resultBadge(r.result) + ' ' + when(r.startedAt) + '</span></a>';
+            });
+            $('#plansBody').html(h);
+        }
+
+        function titleCase(s) {
+            s = String(s || '').toLowerCase();
+            return s.charAt(0).toUpperCase() + s.slice(1);
+        }
+
+        function resultBadge(result) {
+            const map = {
+                COMPLETED: ['bg-green-lt', 'Completed'],
+                COMPLETED_WITH_SKIPS: ['bg-yellow-lt', 'With skips'],
+                FAILED: ['bg-red-lt', 'Failed'],
+                STOPPED: ['bg-secondary-lt', 'Stopped'],
+                RUNNING: ['bg-blue-lt', 'Running']
+            };
+            const b = map[result] || ['bg-secondary-lt', result];
+            return '<span class="badge ' + b[0] + '">' + esc(b[1]) + '</span>';
+        }
+
+        // ── Recent Warnings ────────────────────────────────────────
+
+        function renderWarnings(list) {
+            if (!list.length) { $('#warnBody').html('<div class="cts-empty">No warnings</div>'); return; }
+            $('#warnBody').html(list.map(function (w) {
+                return '<div class="db-log" title="' + esc(w.subject + ': ' + w.message) + '">' +
+                    '<span class="t">' + when(w.timestamp, true) + '</span>' +
+                    '<span class="lv ' + esc(w.level) + '">' + esc(w.level) + '</span>' + esc(w.message) + '</div>';
+            }).join(''));
+        }
+
+        // ── 주기 갱신 ──────────────────────────────────────────────
+
+        function poll() {
+            if (document.hidden) return;
+            $.ajax({ url: '/api/dashboard', type: 'GET', dataType: 'json' })
+                .done(function (data) {
+                    lastOkAt = Date.now();
+                    const db = { MARIADB: 'MariaDB', SQLSERVER: 'SQL Server' }[data.database] || '';
+                    $('#pageSubtitle').text('Up ' + duration(data.uptimeMs) + (db ? ' · ' + db : ''));
+                    renderKpis(data);
+                    renderGroups(data.devices);
+                    // replaceData 는 정렬·필터·쪽을 그대로 두고 내용만 바꾼다
+                    table.replaceData(data.devices);
+                    renderPlans(data.testPlans);
+                    renderWarnings(data.warnings);
+                    $('#updatedAt').removeClass('is-bad').html('<i class="fas fa-sync-alt"></i> Live');
+                })
+                .fail(function () {
+                    $('#updatedAt').addClass('is-bad').html('<i class="fas fa-exclamation-triangle"></i> ' +
+                        (lastOkAt ? 'Not updated for ' + duration(Date.now() - lastOkAt) : 'Could not load'));
+                });
+        }
+
+        $(function () {
+            buildTable();
+            poll();
+            setInterval(poll, POLL_MS);
+            document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
+        });
+    })();
+</script>
+</body>
+</html>

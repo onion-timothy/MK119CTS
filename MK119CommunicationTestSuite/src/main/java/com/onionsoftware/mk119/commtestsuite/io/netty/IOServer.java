@@ -89,6 +89,14 @@ public class IOServer extends Thread {
     /** TCP 서버 부트스트랩 (리바인드 시 재사용) */
     private ServerBootstrap serverBootstrap;
 
+    // ── 대시보드용 상태 ──
+    /** 인스턴스를 만든 시각. 기동 직후 아직 바인드 전인 때를 '포트 닫힘' 과 가르는 데 쓴다. */
+    private final long createdAt = System.currentTimeMillis();
+    /** 마지막으로 패킷을 받은 시각(epoch ms). 0 이면 아직 받은 적이 없다. 디코더가 찍는다. */
+    private volatile long lastRxAt;
+    /** 포트를 열지 못한 사유. 열리면 null 로 돌아간다. */
+    private volatile String bindError;
+
     public IOServer(Device device) {
         this.device = device;
         this.setName(device.getName() + "[" + device.getHost() + ":" + device.getPort() + "(" + device.getTransport()
@@ -177,6 +185,7 @@ public class IOServer extends Thread {
                 LoggerFactory.getLogger("io").warn("Server for device {} interrupted.", device.getName());
                 Thread.currentThread().interrupt();
             } catch (Exception e) {
+                bindError = describe(e);
                 LoggerFactory.getLogger("io").error("General exception to initialize TCP server.", e);
             } finally {
                 if (serverChannel != null && serverChannel.isOpen()) {
@@ -202,11 +211,13 @@ public class IOServer extends Thread {
             try {
                 ChannelFuture f = bootstrap.bind().sync();
                 serverChannel = f.channel();
+                bindError = null;
                 f.channel().closeFuture().sync();
             } catch (InterruptedException e) {
                 LoggerFactory.getLogger("io").warn("Server for device {} interrupted.", device.getName());
                 Thread.currentThread().interrupt();
             } catch (Exception e) {
+                bindError = describe(e);
                 LoggerFactory.getLogger("io").error("General exception to initialize UDP server.", e);
             } finally {
                 bossGroup.shutdownGracefully();
@@ -390,6 +401,7 @@ public class IOServer extends Thread {
             bindServer();
             LoggerFactory.getLogger("io").info("Port rebound for device {}({}) - DISCONNECT error resolved.", device.getName(), device.getId());
         } catch (Exception e) {
+            bindError = describe(e);
             LoggerFactory.getLogger("io").error("Failed to rebind port for device {}({}).", device.getName(), device.getId(), e);
         }
     }
@@ -402,7 +414,24 @@ public class IOServer extends Thread {
             ChannelFuture f = serverBootstrap
                     .bind(new InetSocketAddress(device.getHost(), device.getPort())).sync();
             serverChannel = f.channel();
+            bindError = null;
         }
+    }
+
+    /** 디코더가 패킷을 받을 때마다 부른다. */
+    public void markRx() {
+        lastRxAt = System.currentTimeMillis();
+    }
+
+    /** 서버 채널이 열려 있는지. DISCONNECT 에러로 일부러 닫은 동안에도 false 다. */
+    public boolean isListening() {
+        Channel channel = serverChannel;
+        return channel != null && channel.isActive();
+    }
+
+    private static String describe(Exception e) {
+        String message = e.getMessage();
+        return message == null || message.isEmpty() ? e.getClass().getSimpleName() : message;
     }
 
     public void stopServer() {

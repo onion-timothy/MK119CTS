@@ -201,6 +201,20 @@ public class TestPlanService {
         return testPlanRunRepository.findByPlan_IdOrderByIdDesc(planId, PageRequest.of(0, Math.max(1, limit)));
     }
 
+    /** 끝난 실행, 최근 것부터 (모든 Plan). */
+    public List<TestPlanRun> selectRecentFinishedRuns(int limit) {
+        return testPlanRunRepository.findByEndedAtIsNotNullOrderByIdDesc(PageRequest.of(0, Math.max(1, limit)));
+    }
+
+    /** since 이후 시작한 실행의 결과별 개수. */
+    public Map<TestPlanRunResult, Long> countRunsSince(LocalDateTime since) {
+        Map<TestPlanRunResult, Long> out = new java.util.EnumMap<>(TestPlanRunResult.class);
+        for (Object[] row : testPlanRunRepository.countByResultSince(since)) {
+            out.put((TestPlanRunResult) row[0], ((Number) row[1]).longValue());
+        }
+        return out;
+    }
+
     public Optional<TestPlanRun> selectRun(Long runId) {
         return runId == null ? Optional.empty() : testPlanRunRepository.findById(runId);
     }

@@ -55,7 +55,7 @@
 </th:block>
 
 <!-- 사이드바. position:fixed 라 뒤에 오는 형제(page-wrapper)가 폭만큼 밀린다.
-     current 는 지금 보고 있는 메뉴 — devices / protocols / simulations / errors / testplans / settings -->
+     current 는 지금 보고 있는 메뉴 — dashboard / devices / protocols / simulations / errors / testplans / settings -->
 <aside th:fragment="sidebar(current)" class="navbar navbar-vertical navbar-expand-lg" data-bs-theme="dark">
     <div class="container-fluid">
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#sidebar-menu"
@@ -70,8 +70,14 @@
         </a>
         <div class="collapse navbar-collapse" id="sidebar-menu">
             <ul class="navbar-nav pt-lg-3">
-                <li class="nav-item" th:classappend="${current == 'devices'} ? 'active'">
+                <li class="nav-item" th:classappend="${current == 'dashboard'} ? 'active'">
                     <a class="nav-link" href="/">
+                        <span class="nav-link-icon"><i class="fas fa-tachometer-alt"></i></span>
+                        <span class="nav-link-title">Dashboard</span>
+                    </a>
+                </li>
+                <li class="nav-item" th:classappend="${current == 'devices'} ? 'active'">
+                    <a class="nav-link" href="/devices">
                         <span class="nav-link-icon"><i class="fas fa-table"></i></span>
                         <span class="nav-link-title">Devices</span>
                     </a>

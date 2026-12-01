@@ -36,6 +36,7 @@ public class GroupedSimulationJob implements Runnable {
 
     private final IOServerInstances ioServerInstances;
     private final DBDeviceService dbDeviceService;
+    private final SimulationTelemetry telemetry;
 
     /**
      * ACCUMULATE 정책의 누적값. key = simulation id.
@@ -69,11 +70,13 @@ public class GroupedSimulationJob implements Runnable {
 
     public GroupedSimulationJob(Device device, int interval,
             IOServerInstances ioServerInstances,
-            DBDeviceService dbDeviceService) {
+            DBDeviceService dbDeviceService,
+            SimulationTelemetry telemetry) {
         this.device = device;
         this.interval = interval;
         this.ioServerInstances = ioServerInstances;
         this.dbDeviceService = dbDeviceService;
+        this.telemetry = telemetry;
     }
 
     /** 이미 들어있으면 false. 중복 검사를 호출측에서 선형 스캔하지 않도록 여기서 처리한다. */
@@ -104,6 +107,9 @@ public class GroupedSimulationJob implements Runnable {
     @Override
     public void run() {
         List<Integer> executedIds = new ArrayList<>();
+        // 대시보드 통계용. 값을 만들지 못했거나(NaN) 쓰지 못한 것은 실패로 센다
+        List<Integer> succeededIds = new ArrayList<>();
+        Map<Integer, String> failed = new HashMap<>();
 
         if (device.getProtocol() == Protocol.BACNET
                 || Protocol.NETTY_PROTOCOLS.contains(device.getProtocol())) {
@@ -122,7 +128,10 @@ public class GroupedSimulationJob implements Runnable {
                         double value = parseAndMakeValue(simulation, policies.get(0));
                         serverData.setServerData(simulation, value, ServerDataChangeSource.VALUE_SIMULATION);
                         executedIds.add(simulation.getId());
+                        if (Double.isNaN(value)) failed.put(simulation.getId(), "No value was produced (" + policies.get(0).getPolicy() + ")");
+                        else succeededIds.add(simulation.getId());
                     } catch (Exception e) {
+                        failed.put(simulation.getId(), describe(e));
                         LoggerFactory.getLogger("simulation").error("Simulation {} execution failed on device {}({})", simulation.getId(), device.getName(), device.getId(), e);
                     }
                 }
@@ -132,25 +141,41 @@ public class GroupedSimulationJob implements Runnable {
             Connection connection = dbDeviceService.getConnection(device);
             for (Simulation simulation : simulations) {
                 String replaced = simulation.getTarget();
-                for (SimulationPolicy policy : simulation.getPolicies()) {
-                    double value = parseAndMakeValue(simulation, policy);
-                    replaced = replaced.replaceAll("\\$\\{" + policy.getId() + "}", Double.toString(value));
+                try {
+                    for (SimulationPolicy policy : simulation.getPolicies()) {
+                        double value = parseAndMakeValue(simulation, policy);
+                        replaced = replaced.replaceAll("\\$\\{" + policy.getId() + "}", Double.toString(value));
+                    }
+                } catch (Exception e) {
+                    // 여기서 예외가 빠져나가면 스케줄러가 이 그룹의 다음 실행을 모두 거둔다
+                    failed.put(simulation.getId(), describe(e));
+                    LoggerFactory.getLogger("simulation").error("Simulation {} execution failed on device {}({})", simulation.getId(), device.getName(), device.getId(), e);
+                    continue;
                 }
                 if (connection != null) {
                     try {
                         PreparedStatement pstmt = connection.prepareStatement(replaced);
                         int res = pstmt.executeUpdate();
                         if (res == 0) {
+                            failed.put(simulation.getId(), "The statement changed no rows");
                             LoggerFactory.getLogger("simulation").warn("DB simulation device {} target {} has no effect.", simulation.getTarget(), device.getName());
+                        } else {
+                            succeededIds.add(simulation.getId());
                         }
                         executedIds.add(simulation.getId());
                     } catch (SQLException e) {
+                        failed.put(simulation.getId(), describe(e));
                         LoggerFactory.getLogger("simulation").error("DB simulation device {} SQL Error : {}", device.getName(), simulation.getTarget(), e);
                     }
                 } else {
+                    failed.put(simulation.getId(), "No database connection");
                     LoggerFactory.getLogger("simulation").warn("DB simulation device {} target {} has no effect.", simulation.getTarget(), device.getName());
                 }
             }
+        }
+
+        if (telemetry != null) {
+            telemetry.record(device.getId(), succeededIds, failed);
         }
 
         // 실행 기록은 주기마다 나와 양이 많다. DEBUG 로 simulation.log 에만 쓴다(logback-spring.xml 의 simulation.exec)
@@ -319,6 +344,11 @@ public class GroupedSimulationJob implements Runnable {
             boundaries[i] = low + span * (cum / sizeTotal);
         }
         return boundaries;
+    }
+
+    private static String describe(Exception e) {
+        String message = e.getMessage();
+        return message == null || message.isEmpty() ? e.getClass().getSimpleName() : message;
     }
 
     /**

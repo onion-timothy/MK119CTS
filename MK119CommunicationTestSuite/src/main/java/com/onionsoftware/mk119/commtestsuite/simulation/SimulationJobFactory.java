@@ -15,8 +15,9 @@ import org.springframework.stereotype.Component;
 public class SimulationJobFactory {
     private final IOServerInstances ioServerInstances;
     private final DBDeviceService dbDeviceService;
+    private final SimulationTelemetry telemetry;
 
     public GroupedSimulationJob create(Device device, int interval) {
-        return new GroupedSimulationJob(device, interval, ioServerInstances, dbDeviceService);
+        return new GroupedSimulationJob(device, interval, ioServerInstances, dbDeviceService, telemetry);
     }
 }

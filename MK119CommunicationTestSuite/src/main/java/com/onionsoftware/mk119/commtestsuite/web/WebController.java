@@ -31,14 +31,13 @@ public class WebController {
         this.simulationTargetValidator = simulationTargetValidator;
     }
 
+    /** 첫 화면은 대시보드. 예전 주소 /?group= 은 장비 목록으로 보낸다. */
     @RequestMapping("/")
-    public String devices(@RequestParam(value = "group", required = false) Integer group, Model model) {
+    public String dashboard(@RequestParam(value = "group", required = false) Integer group) {
         if (group != null) {
-            model.addAttribute("group", group);
-        } else {
-            model.addAttribute("group", 1);
+            return "redirect:/devices?group=" + group;
         }
-        return "devices";
+        return "dashboard";
     }
 
     @RequestMapping("/devices")

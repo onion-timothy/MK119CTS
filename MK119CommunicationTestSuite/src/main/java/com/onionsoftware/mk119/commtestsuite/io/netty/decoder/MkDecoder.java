@@ -34,6 +34,7 @@ public abstract class MkDecoder extends ByteToMessageDecoder implements MkDecode
     @Override
     protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) throws Exception {
         rxCounter++;
+        target.markRx();
         if(target.getDevice().isLogEnabled())
             ByteBufUtils.writeRXPacketLog(in, this.getClass().getSimpleName(), target.getPacketLogger());
     }
