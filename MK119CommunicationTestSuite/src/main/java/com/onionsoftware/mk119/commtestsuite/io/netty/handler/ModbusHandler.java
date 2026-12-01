@@ -35,18 +35,18 @@ public class ModbusHandler extends MkHandler {
         int length = modbus.getFc() == Modbus.FC_01 || modbus.getFc() == Modbus.FC_02 ? (int) Math.ceil((double) modbus.getRequestSize() / 8) : modbus.getRequestSize() * 2;
         if (modbus.getFc() == Modbus.FC_05 || modbus.getFc() == Modbus.FC_06 || modbus.getFc() == Modbus.FC_16) length = 3;
 
-        // 128개 읽기 요청에는 응답하지 않는다(예전 동작). 쓰기(FC5·6·16)의 requestSize 는 값·개수라 여기 걸리면 안 된다
-        if (modbus.getFc() <= Modbus.FC_04 && modbus.getRequestSize() == 0x0080) {
-            return;
-        }
         if (target == null) {
             ctx.close();
             return;
         }
         ModbusData modbusData = (ModbusData) target.getServerData();
-        // 장비의 칸 수를 넘는 번지는 값을 읽거나 쓰지 않고 예외 응답 02(Illegal Data Address)를 낸다
-        if (outOfRange(modbus, modbusData.getHolding_registers().length)) {
-            sendBuffer = exceptionResponse(ctx, modbus, EXCEPTION_ILLEGAL_DATA_ADDRESS);
+        // 예외 응답. 규격(Modbus Application Protocol §6 의 처리 순서)대로 01 기능 코드 → 03 개수·값 → 02 번지 순으로 본다.
+        // 예외면 값을 읽거나 쓰지 않는다. 예전에는 모두 응답 없이 버리거나(01·03, 128개 읽기) 값만 버리고 정상 응답했다
+        int exception = modbus.getException();
+        if (exception == 0 && illegalValue(modbus)) exception = Modbus.EXCEPTION_ILLEGAL_DATA_VALUE;
+        if (exception == 0 && outOfRange(modbus, modbusData.getHolding_registers().length)) exception = Modbus.EXCEPTION_ILLEGAL_DATA_ADDRESS;
+        if (exception != 0) {
+            sendBuffer = exceptionResponse(ctx, modbus, exception);
             return;
         }
         ByteBuf out = ctx.alloc().buffer();
@@ -95,7 +95,7 @@ public class ModbusHandler extends MkHandler {
                 boolean coilApplied = false;
                 try {
                     coilApplied = modbusData.setServerData("1_" + modbus.getRegister(),
-                            modbus.getRequestSize() == (short) 0xff00 ? 1.0 : 0.0,
+                            (modbus.getRequestSize() & 0xFFFF) == 0xFF00 ? 1.0 : 0.0,
                             null, ServerDataChangeSource.PROTOCOL_WRITE);
                 } catch (Exception e) {
                     LoggerFactory.getLogger("io").error("Modbus FC_05 setServerData failed for register {}", modbus.getRegister(), e);
@@ -159,8 +159,25 @@ public class ModbusHandler extends MkHandler {
         }
     }
 
-    /** Modbus 예외 코드 02. 요청한 번지(시작 + 개수)가 장비의 칸 수를 넘는다 */
-    static final int EXCEPTION_ILLEGAL_DATA_ADDRESS = 0x02;
+    /**
+     * 예외 03 인 요청. 개수: FC1·2 는 1~2000, FC3·4 는 1~125(규격의 최대). FC5 의 값은 0x0000(끔)·0xFF00(켬)만 된다.
+     * FC16 의 개수·byte count 는 해석할 때 본다(ByteBufUtils.readWriteMultiple)
+     */
+    static boolean illegalValue(Modbus modbus) {
+        int n = modbus.getRequestSize() & 0xFFFF;
+        switch (modbus.getFc()) {
+            case Modbus.FC_01:
+            case Modbus.FC_02:
+                return n < 1 || n > 2000;
+            case Modbus.FC_03:
+            case Modbus.FC_04:
+                return n < 1 || n > 125;
+            case Modbus.FC_05:
+                return n != 0x0000 && n != 0xFF00;
+            default:
+                return false;
+        }
+    }
 
     /**
      * 요청이 덮는 번지가 장비의 칸 수(설정 registers. 코일·접점·레지스터 모두 같은 수)를 넘는지.

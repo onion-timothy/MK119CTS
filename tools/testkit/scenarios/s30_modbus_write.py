@@ -5,6 +5,7 @@
 막히면 전부 쓰지 않는다. RTU 프레임은 CRC 를 데이터까지 포함한 프레임 전체에 건다.
 FC5·FC6 의 TCP 응답은 요청을 그대로 돌려준다(예전에는 헤더 길이 칸이 값×2+3 으로 나갔다).
 FC6 의 값 128(0x0080)도 다른 값처럼 쓰고 응답한다(예전에는 128개 읽기를 거르는 줄에 같이 걸렸다).
+예외 응답은 규격의 처리 순서대로 01(지원하지 않는 FC) → 03(개수·값) → 02(번지) 다.
 장비 레지스터 수를 넘는 번지(걸쳐 있기만 해도)는 읽기·쓰기 모두 예외 응답 02(Illegal Data Address)를 낸다.
 예전에는 시작 번지가 범위 밖인 읽기는 응답이 없었고, 걸쳐 있는 읽기는 0 으로 채웠고, 쓰기는 값만 버리고 정상 응답했다.
 """
@@ -14,7 +15,7 @@ import time
 
 import cts
 
-NAME = 'Modbus 쓰기와 범위 밖 예외(02)'
+NAME = 'Modbus 쓰기와 예외 응답(01·02·03)'
 
 TCP_PORT = cts.PORT_BASE + 300
 RTU_PORT = cts.PORT_BASE + 301
@@ -28,7 +29,7 @@ def exchange(port, frame, timeout=3):
         s.sendall(frame)
         s.settimeout(timeout)
         try:
-            data = s.recv(256)
+            data = s.recv(4096)
             return data or None
         except socket.timeout:
             return None
@@ -108,12 +109,42 @@ def run(ctx):
         resp = exchange(TCP_PORT, tcp(req))
         ctx.check(resp == tcp(req), 'FC5 도 요청을 그대로 돌려준다(헤더 길이 6)', resp.hex() if resp else '(응답 없음)')
 
-        # 4. 잘못된 byte count
-        ctx.given('FC16 의 byte count 를 개수×2 와 다르게(2개에 3바이트) 보낸다')
-        bad = struct.pack('>BBHHB', 1, 16, 400, 2, 3) + b'\x00\x01\x02'
-        resp = exchange(TCP_PORT, tcp(bad), timeout=2)
-        ctx.check(resp is None, '해석하지 않고 응답도 하지 않는다', resp.hex() if resp else '(응답 없음)')
-        ctx.check(cts.holding(did, 400) == 0, '레지스터 400 은 그대로 0', cts.holding(did, 400))
+        # 4. 예외 01(지원하지 않는 FC)·03(개수·값)
+        def exc_of(fc, code):
+            return tcp(struct.pack('>BBB', 1, fc | 0x80, code))
+
+        cases = [
+            ('FC16 2개에 byte count 3', struct.pack('>BBHHB', 1, 16, 400, 2, 3) + b'\x00\x01\x02', 16, 3),
+            ('FC16 개수 124', struct.pack('>BBHHB', 1, 16, 400, 124, 248) + b'\x00' * 248, 16, 3),
+            ('FC3 개수 0', struct.pack('>BBHH', 1, 3, 400, 0), 3, 3),
+            ('FC3 개수 126', struct.pack('>BBHH', 1, 3, 400, 126), 3, 3),
+            ('FC4 개수 128(예전에는 응답 없음)', struct.pack('>BBHH', 1, 4, 400, 128), 4, 3),
+            ('FC1 개수 2001', struct.pack('>BBHH', 1, 1, 0, 2001), 1, 3),
+            ('FC5 값 0x1234', struct.pack('>BBHH', 1, 5, 400, 0x1234), 5, 3),
+            ('FC15(지원하지 않음)', struct.pack('>BBHHBB', 1, 15, 0, 8, 1, 0xFF), 15, 1),
+            ('FC43(지원하지 않음)', struct.pack('>BBBBB', 1, 0x2B, 0x0E, 1, 0), 0x2B, 1),
+            ('FC3 개수 126 + 번지 범위 밖(03 이 02 보다 먼저)', struct.pack('>BBHH', 1, 3, 40000, 126), 3, 3),
+        ]
+        ctx.given('예외가 되는 요청을 보낸다: ' + ', '.join(c[0] for c in cases))
+        for label, pdu, fc, code in cases:
+            resp = exchange(TCP_PORT, tcp(pdu))
+            ctx.check(resp == exc_of(fc, code), '%s → 예외 응답 %02X %02X' % (label, (fc | 0x80) & 0xFF, code),
+                      '%s (기대 %s)' % (resp.hex() if resp else '(응답 없음)', exc_of(fc, code).hex()))
+        time.sleep(1)
+        ctx.check(cts.holding(did, 400) == 0, '예외인 쓰기는 값을 쓰지 않는다(레지스터 400 은 그대로 0)', cts.holding(did, 400))
+        resp = exchange(TCP_PORT, tcp(struct.pack('>BBHH', 1, 1, 0, 128)))
+        ctx.check(resp is not None and resp[7:9] == b'\x01\x10', 'FC1 코일 128개 읽기는 정상 응답(16바이트)',
+                  resp.hex() if resp else '(응답 없음)')
+        resp = exchange(TCP_PORT, tcp(struct.pack('>BBHH', 1, 3, 0, 125)))
+        ctx.check(resp is not None and resp[7:9] == b'\x03\xfa', 'FC3 125개 읽기는 정상 응답(250바이트)',
+                  resp[:9].hex() if resp else '(응답 없음)')
+
+        ctx.given('RTU 장비에 FC15(지원하지 않음)를 CRC 와 함께 보낸다')
+        pdu = struct.pack('>BBHHBB', 1, 15, 0, 8, 1, 0xFF)
+        resp = exchange(RTU_PORT, pdu + crc16(pdu))
+        want = struct.pack('>BBB', 1, 0x8F, 1)
+        ctx.check(resp == want + crc16(want), 'RTU 예외 응답 8F 01 과 그 CRC',
+                  '%s (기대 %s)' % (resp.hex() if resp else '(응답 없음)', (want + crc16(want)).hex()))
 
         # 5. RTU
         ctx.given('MODBUS RTU(packetType 0, TCP 위) 장비에 FC16 으로 50 부터 2개에 0x1234 0x5678 을 CRC 와 함께 보낸다')

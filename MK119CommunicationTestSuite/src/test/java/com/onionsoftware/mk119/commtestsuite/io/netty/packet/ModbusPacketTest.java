@@ -62,16 +62,43 @@ class ModbusPacketTest {
     }
 
     @Test
-    void rejectsMismatchedByteCountAndQuantity() {
-        byte[] badCount = Arrays.copyOf(FC16_PDU, FC16_PDU.length);
-        badCount[6] = 0x03;
-        assertNull(ByteBufUtils.parseModbusPacket(tcp(badCount), 1, Modbus.MODBUS_TCP));
+    void marksBadQuantityOrByteCountAsIllegalValue() {
+        Modbus ok = ByteBufUtils.parseModbusPacket(tcp(FC16_PDU), 1, Modbus.MODBUS_TCP);
+        assertEquals(0, ok.getException());
+
+        byte[] badCount = {0x01, 0x10, 0x00, 0x0A, 0x00, 0x02, 0x03, 0x00, 0x01, 0x02};   // 2개에 3바이트
+        Modbus m = ByteBufUtils.parseModbusPacket(tcp(badCount), 1, Modbus.MODBUS_TCP);
+        assertNotNull(m, "예외 03 으로 응답해야 하므로 버리지 않는다");
+        assertEquals(Modbus.EXCEPTION_ILLEGAL_DATA_VALUE, m.getException());
+        m = ByteBufUtils.parseModbusPacket(rtu(badCount), 1, Modbus.MODBUS_RTU);
+        assertNotNull(m, "RTU 도 byte count 만큼 읽고 CRC 를 맞춘다");
+        assertEquals(Modbus.EXCEPTION_ILLEGAL_DATA_VALUE, m.getException());
 
         byte[] zero = {0x01, 0x10, 0x00, 0x0A, 0x00, 0x00, 0x00};
-        assertNull(ByteBufUtils.parseModbusPacket(tcp(zero), 1, Modbus.MODBUS_TCP));
+        assertEquals(Modbus.EXCEPTION_ILLEGAL_DATA_VALUE, ByteBufUtils.parseModbusPacket(tcp(zero), 1, Modbus.MODBUS_TCP).getException());
+    }
 
+    @Test
+    void dropsTruncatedFrames() {
         byte[] truncated = Arrays.copyOf(FC16_PDU, 9);   // 값 4바이트 중 2바이트만
         assertNull(ByteBufUtils.parseModbusPacket(tcp(truncated), 1, Modbus.MODBUS_TCP));
         assertNull(ByteBufUtils.parseModbusPacket(rtu(truncated), 1, Modbus.MODBUS_RTU));
+    }
+
+    @Test
+    void marksUnsupportedFunctionAsIllegalFunction() {
+        byte[] fc15 = {0x01, 0x0F, 0x00, 0x00, 0x00, 0x08, 0x01, (byte) 0xFF};
+        Modbus m = ByteBufUtils.parseModbusPacket(tcp(fc15), 1, Modbus.MODBUS_TCP);
+        assertNotNull(m);
+        assertEquals(0x0F, m.getFc());
+        assertEquals(Modbus.EXCEPTION_ILLEGAL_FUNCTION, m.getException());
+
+        m = ByteBufUtils.parseModbusPacket(rtu(fc15), 1, Modbus.MODBUS_RTU);
+        assertNotNull(m, "모양을 모르는 FC 는 받은 것 전부를 한 프레임으로 보고 CRC 를 맞춘다");
+        assertEquals(Modbus.EXCEPTION_ILLEGAL_FUNCTION, m.getException());
+
+        ByteBuf broken = rtu(fc15);
+        broken.setByte(3, 0x7F);
+        assertNull(ByteBufUtils.parseModbusPacket(broken, 1, Modbus.MODBUS_RTU), "CRC 가 틀리면 응답하지 않는다");
     }
 }

@@ -506,22 +506,29 @@ public class ByteBufUtils {
 
     /**
      * FC16(Write Multiple Registers)의 quantity·byte count·값. requestSize 에 quantity, paramter 에 값 바이트를 넣는다.
-     * quantity 는 1~123(Modbus 규격), byte count 는 quantity×2 여야 한다.
+     * quantity 가 1~123(Modbus 규격) 밖이거나 byte count 가 quantity×2 가 아니면 예외 03 을 표시한다(값 바이트는 읽어 넘긴다).
+     *
+     * @return 값 바이트가 byte count 만큼 다 왔으면 true. 모자라면(프레임이 잘렸으면) false — 응답하지 않는다
      */
     private static boolean readWriteMultiple(ByteBuf in, Modbus modbus) {
         int quantity = in.readUnsignedShort();
         int byteCount = in.readUnsignedByte();
-        if (quantity < 1 || quantity > 123 || byteCount != quantity * 2 || in.readableBytes() < byteCount) {
-            LoggerFactory.getLogger("io").error("Modbus FC16 invalid quantity or byte count. {}, {}", quantity, byteCount);
+        if (in.readableBytes() < byteCount) {
+            LoggerFactory.getLogger("io").error("Modbus FC16 frame too short. byte count {}, {} byte(s) left.", byteCount, in.readableBytes());
             return false;
         }
         byte[] parameter = new byte[byteCount];
         in.readBytes(parameter);
         modbus.setRequestSize((short) quantity);
         modbus.setParamter(parameter);
+        if (quantity < 1 || quantity > 123 || byteCount != quantity * 2) modbus.setException(Modbus.EXCEPTION_ILLEGAL_DATA_VALUE);
         return true;
     }
 
+    /**
+     * Modbus 요청 하나. 응답할 수 없는 것(PID·UID 불일치, CRC 오류, 잘린 프레임)은 null 이다.
+     * 지원하지 않는 FC 는 null 이 아니라 예외 01 을 표시한 패킷이다 — 실제 장비처럼 예외 응답을 낸다.
+     */
     public static Modbus parseModbusPacket(ByteBuf in, int uid, int type) {
         if (type == Modbus.MODBUS_TCP) {
             ModbusTCP modbusTcp = new ModbusTCP();
@@ -533,12 +540,6 @@ public class ByteBufUtils {
             }
 
             modbusTcp.setTcpLength(in.readShort());
-            /*
-            if (modbusTcp.getTcpLength() != 6) {
-                LoggerFactory.getLogger("io").error("Modbus Invalid tcp length. {}", modbusTcp.getTcpLength());
-                return null;
-            }
-             */
 
             modbusTcp.setUid(in.readByte());
             if (uid != 0 && modbusTcp.getUid() != uid) {
@@ -548,8 +549,8 @@ public class ByteBufUtils {
 
             modbusTcp.setFc(in.readByte());
             if (!Modbus.SUPPORTED_FUNCTIONS.contains((int) modbusTcp.getFc())) {
-                LoggerFactory.getLogger("io").error("Modbus Invalid function code. {}", modbusTcp.getFc());
-                return null;
+                modbusTcp.setException(Modbus.EXCEPTION_ILLEGAL_FUNCTION);
+                return modbusTcp;
             }
 
             modbusTcp.setRegister(in.readUnsignedShort());
@@ -561,10 +562,18 @@ public class ByteBufUtils {
             return modbusTcp;
         } else if (type == Modbus.MODBUS_RTU) {
             ModbusRTU modbusRtu = new ModbusRTU();
-            // CRC 는 CRC 앞까지 전부에 건다. FC16 은 byte count(7번째 바이트) 만큼 데이터가 더 붙는다
+            // CRC 는 CRC 앞까지 전부에 건다. FC16 은 byte count(7번째 바이트) 만큼 데이터가 더 붙는다.
+            // 지원하지 않는 FC 는 모양을 모르므로 받은 것 전부를 한 프레임으로 본다
             int start = in.readerIndex();
+            if (in.readableBytes() < 4) {
+                LoggerFactory.getLogger("io").error("Modbus RTU frame too short. {} byte(s).", in.readableBytes());
+                return null;
+            }
+            int fc = in.getByte(start + 1);
+            boolean supported = Modbus.SUPPORTED_FUNCTIONS.contains(fc);
             int body = 6;
-            if (in.readableBytes() >= 7 && in.getByte(start + 1) == Modbus.FC_16) body = 7 + (in.getUnsignedByte(start + 6));
+            if (!supported) body = in.readableBytes() - 2;
+            else if (fc == Modbus.FC_16 && in.readableBytes() >= 7) body = 7 + (in.getUnsignedByte(start + 6));
             if (in.readableBytes() < body + 2) {
                 LoggerFactory.getLogger("io").error("Modbus RTU frame too short. {} byte(s), need {}.", in.readableBytes(), body + 2);
                 return null;
@@ -580,15 +589,16 @@ public class ByteBufUtils {
             }
 
             modbusRtu.setFc(in.readByte());
-            if (!Modbus.SUPPORTED_FUNCTIONS.contains((int) modbusRtu.getFc())) {
-                LoggerFactory.getLogger("io").error("Modbus Invalid function code. {}", modbusRtu.getFc());
-                return null;
-            }
-            modbusRtu.setRegister(in.readUnsignedShort());
-            if (modbusRtu.getFc() == Modbus.FC_16) {
-                if (!readWriteMultiple(in, modbusRtu)) return null;
+            if (!supported) {
+                in.skipBytes(body - 2);
+                modbusRtu.setException(Modbus.EXCEPTION_ILLEGAL_FUNCTION);
             } else {
-                modbusRtu.setRequestSize(in.readShort());
+                modbusRtu.setRegister(in.readUnsignedShort());
+                if (modbusRtu.getFc() == Modbus.FC_16) {
+                    if (!readWriteMultiple(in, modbusRtu)) return null;
+                } else {
+                    modbusRtu.setRequestSize(in.readShort());
+                }
             }
             modbusRtu.setCrc(in.readShort());
             if (crc != modbusRtu.getCrc()) {

@@ -14,6 +14,15 @@ public class Modbus {
     protected int register;
     protected short requestSize;
     protected byte[] paramter;
+    /**
+     * 해석하면서 정해진 Modbus 예외 코드. 0 이면 없다. 01(지원하지 않는 FC), 03(FC16 의 개수·byte count) 을 여기 싣고,
+     * 핸들러가 값 검사(03)·번지 검사(02)를 더 한 뒤 예외 응답을 낸다
+     */
+    protected int exception;
+
+    public static final int EXCEPTION_ILLEGAL_FUNCTION = 0x01;
+    public static final int EXCEPTION_ILLEGAL_DATA_ADDRESS = 0x02;
+    public static final int EXCEPTION_ILLEGAL_DATA_VALUE = 0x03;
 
     public static final int FC_01 = 1;
     public static final int FC_02 = 2;
