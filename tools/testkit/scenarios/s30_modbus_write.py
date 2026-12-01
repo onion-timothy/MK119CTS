@@ -5,6 +5,7 @@
 막히면 전부 쓰지 않는다. RTU 프레임은 CRC 를 데이터까지 포함한 프레임 전체에 건다.
 FC5·FC6 의 TCP 응답은 요청을 그대로 돌려준다(예전에는 헤더 길이 칸이 값×2+3 으로 나갔다).
 FC6 의 값 128(0x0080)도 다른 값처럼 쓰고 응답한다(예전에는 128개 읽기를 거르는 줄에 같이 걸렸다).
+장비 레지스터 수를 넘는 번지는 읽으면 0, 쓰면 값을 버리고 응답한다(예전에는 시작 번지가 범위 밖인 읽기에 응답이 없었다).
 """
 import socket
 import struct
@@ -16,6 +17,7 @@ NAME = 'Modbus FC5·FC6·FC16 쓰기'
 
 TCP_PORT = cts.PORT_BASE + 300
 RTU_PORT = cts.PORT_BASE + 301
+SMALL_PORT = cts.PORT_BASE + 302
 
 
 def exchange(port, frame, timeout=3):
@@ -60,7 +62,8 @@ def run(ctx):
     rtu_settings = dict(cts.modbus_settings(unit_id=1))
     rtu_settings['packetType'] = '0'
     rtu = cts.add_device(cts.PREFIX + 's30_rtu', RTU_PORT, settings=rtu_settings)
-    did, rid = dev['id'], rtu['id']
+    small = cts.add_device(cts.PREFIX + 's30_small', SMALL_PORT, settings=cts.modbus_settings(unit_id=1, registers=100))
+    did, rid, sid = dev['id'], rtu['id'], small['id']
     try:
         cts.add_simulation(did, 'flt', '3_100', [cts.policy(kind='STATIC', data_type='FP32AD', value=1)],
                            interval=1, stop_on_control=10)
@@ -127,6 +130,25 @@ def run(ctx):
         broken[8] ^= 0xFF
         resp = exchange(RTU_PORT, bytes(broken), timeout=2)
         ctx.check(resp is None, 'CRC 가 틀리면 응답하지 않는다', resp.hex() if resp else '(응답 없음)')
+
+        # 6. 장비 레지스터 수(100)를 넘는 번지
+        ctx.given('레지스터 100개(0..99) 장비에 FC3 으로 150 부터 2개, FC4 로 98 부터 4개를 읽는다')
+        resp = exchange(SMALL_PORT, tcp(struct.pack('>BBHH', 1, 3, 150, 2)))
+        want = tcp(struct.pack('>BBB', 1, 3, 4) + b'\x00' * 4)
+        ctx.check(resp == want, '범위 밖 칸은 0 으로 읽는다(응답이 나간다)',
+                  '%s (기대 %s)' % (resp.hex() if resp else '(응답 없음)', want.hex()))
+        resp = exchange(SMALL_PORT, tcp(struct.pack('>BBHH', 1, 4, 98, 4)))
+        ctx.check(resp is not None and len(resp) == 9 + 8 and resp[-4:] == b'\x00' * 4,
+                  '걸쳐 있는 읽기는 앞 두 칸은 값, 뒤 두 칸은 0', resp.hex() if resp else '(응답 없음)')
+        ctx.given('같은 장비에 FC16 으로 98 부터 4개, FC6 으로 150 에 쓴다')
+        resp = exchange(SMALL_PORT, tcp(fc16_pdu(98, [1, 2, 3, 4])))
+        ctx.check(resp == tcp(struct.pack('>BBHH', 1, 16, 98, 4)), 'FC16 은 응답한다', resp.hex() if resp else '(응답 없음)')
+        time.sleep(1)
+        ctx.check(regs(sid, 98, 2) == [0, 0], '범위를 넘는 FC16 은 범위 안 칸(98·99)도 쓰지 않는다', regs(sid, 98, 2))
+        req = struct.pack('>BBHH', 1, 6, 150, 5)
+        resp = exchange(SMALL_PORT, tcp(req))
+        ctx.check(resp == tcp(req), 'FC6 은 값을 버리고 응답한다', resp.hex() if resp else '(응답 없음)')
     finally:
         cts.delete_device_tree(did)
         cts.delete_device_tree(rid)
+        cts.delete_device_tree(sid)

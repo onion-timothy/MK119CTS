@@ -16,7 +16,6 @@ import com.onionsoftware.mk119.commtestsuite.io.netty.tool.Checksum;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandlerContext;
 
-import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.Set;
@@ -83,9 +82,12 @@ public class ModbusHandler extends MkHandler {
             case Modbus.FC_03:
             case Modbus.FC_04:
                 out.writeByte(length);
-                short[] ret = Arrays.copyOfRange(modbus.getFc() == Modbus.FC_03 ? modbusData.getHolding_registers() : modbusData.getInput_registers(), modbus.getRegister(), modbus.getRegister() + modbus.getRequestSize());
-                for (short value : ret) {
-                    out.writeShort(value);
+                // 장비 레지스터 수를 넘는 칸은 0 으로 읽는다. 걸쳐 있는 읽기가 원래 그랬고(copyOfRange 가 0 으로 채운다),
+                // 시작 번지부터 범위 밖이면 copyOfRange 가 예외를 던져 응답이 나가지 않았다
+                short[] regs = modbus.getFc() == Modbus.FC_03 ? modbusData.getHolding_registers() : modbusData.getInput_registers();
+                for (int i = 0; i < modbus.getRequestSize(); i++) {
+                    int at = modbus.getRegister() + i;
+                    out.writeShort(at < regs.length ? regs[at] : 0);
                 }
                 break;
             case Modbus.FC_05:
@@ -97,6 +99,8 @@ public class ModbusHandler extends MkHandler {
                     coilApplied = modbusData.setServerData("1_" + modbus.getRegister(),
                             modbus.getRequestSize() == (short) 0xff00 ? 1.0 : 0.0,
                             null, ServerDataChangeSource.PROTOCOL_WRITE);
+                } catch (IllegalArgumentException e) {
+                    outOfRange(e);
                 } catch (Exception e) {
                     LoggerFactory.getLogger("io").error("Modbus FC_05 setServerData failed for register {}", modbus.getRegister(), e);
                 }
@@ -110,6 +114,8 @@ public class ModbusHandler extends MkHandler {
                     registerApplied = modbusData.setServerData("3_" + modbus.getRegister(),
                             (double) modbus.getRequestSize(), DataType.SI16AB,
                             ServerDataChangeSource.PROTOCOL_WRITE);
+                } catch (IllegalArgumentException e) {
+                    outOfRange(e);
                 } catch (Exception e) {
                     LoggerFactory.getLogger("io").error("Modbus FC_06 setServerData failed for register {}", modbus.getRegister(), e);
                 }
@@ -141,6 +147,12 @@ public class ModbusHandler extends MkHandler {
     private void writeMultipleRegisters(ModbusData modbusData, int start, byte[] values) {
         int count = values.length / 2;
         try {
+            int registerCount = modbusData.getHolding_registers().length;
+            if (start + count > registerCount) {
+                LoggerFactory.getLogger("io").warn("Modbus FC_16 ignored on device {}: registers {}..{} are out of range (0..{}).",
+                        target.getDevice().getName(), start, start + count - 1, registerCount - 1);
+                return;
+            }
             for (int i = 0; i < count; i++) {
                 if (modbusData.isBlockedForProtocolWrite("3_" + (start + i))) return;
             }
@@ -157,6 +169,11 @@ public class ModbusHandler extends MkHandler {
         } catch (Exception e) {
             LoggerFactory.getLogger("io").error("Modbus FC_16 setServerData failed for registers {}..{}", start, start + count - 1, e);
         }
+    }
+
+    /** 장비 레지스터 수를 넘는 번지에 쓰려 했다. 값은 버리고 응답은 평소대로 나간다. 스택 없이 한 줄만 남긴다 */
+    private void outOfRange(IllegalArgumentException e) {
+        LoggerFactory.getLogger("io").warn("Modbus write ignored on device {}: {}", target.getDevice().getName(), e.getMessage());
     }
 
     /**
