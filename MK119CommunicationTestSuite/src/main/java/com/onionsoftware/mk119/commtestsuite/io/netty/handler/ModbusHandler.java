@@ -17,7 +17,6 @@ import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandlerContext;
 
 import java.util.LinkedHashSet;
-import java.util.Optional;
 import java.util.Set;
 
 public class ModbusHandler extends MkHandler {
@@ -40,6 +39,16 @@ public class ModbusHandler extends MkHandler {
         if (modbus.getFc() <= Modbus.FC_04 && modbus.getRequestSize() == 0x0080) {
             return;
         }
+        if (target == null) {
+            ctx.close();
+            return;
+        }
+        ModbusData modbusData = (ModbusData) target.getServerData();
+        // 장비의 칸 수를 넘는 번지는 값을 읽거나 쓰지 않고 예외 응답 02(Illegal Data Address)를 낸다
+        if (outOfRange(modbus, modbusData.getHolding_registers().length)) {
+            sendBuffer = exceptionResponse(ctx, modbus, EXCEPTION_ILLEGAL_DATA_ADDRESS);
+            return;
+        }
         ByteBuf out = ctx.alloc().buffer();
 
         // TCP Header
@@ -54,14 +63,6 @@ public class ModbusHandler extends MkHandler {
         out.writeByte(modbus.getUid());
         out.writeByte(modbus.getFc());
 
-        Optional<Simulation> simulationOptional;
-
-        if (target == null) {
-            out.release();
-            ctx.close();
-            return;
-        }
-        ModbusData modbusData = (ModbusData) target.getServerData();
         // Common Payload Data
         switch (modbus.getFc()) {
             case Modbus.FC_01:
@@ -82,12 +83,9 @@ public class ModbusHandler extends MkHandler {
             case Modbus.FC_03:
             case Modbus.FC_04:
                 out.writeByte(length);
-                // 장비 레지스터 수를 넘는 칸은 0 으로 읽는다. 걸쳐 있는 읽기가 원래 그랬고(copyOfRange 가 0 으로 채운다),
-                // 시작 번지부터 범위 밖이면 copyOfRange 가 예외를 던져 응답이 나가지 않았다
                 short[] regs = modbus.getFc() == Modbus.FC_03 ? modbusData.getHolding_registers() : modbusData.getInput_registers();
                 for (int i = 0; i < modbus.getRequestSize(); i++) {
-                    int at = modbus.getRegister() + i;
-                    out.writeShort(at < regs.length ? regs[at] : 0);
+                    out.writeShort(regs[modbus.getRegister() + i]);
                 }
                 break;
             case Modbus.FC_05:
@@ -99,8 +97,6 @@ public class ModbusHandler extends MkHandler {
                     coilApplied = modbusData.setServerData("1_" + modbus.getRegister(),
                             modbus.getRequestSize() == (short) 0xff00 ? 1.0 : 0.0,
                             null, ServerDataChangeSource.PROTOCOL_WRITE);
-                } catch (IllegalArgumentException e) {
-                    outOfRange(e);
                 } catch (Exception e) {
                     LoggerFactory.getLogger("io").error("Modbus FC_05 setServerData failed for register {}", modbus.getRegister(), e);
                 }
@@ -114,8 +110,6 @@ public class ModbusHandler extends MkHandler {
                     registerApplied = modbusData.setServerData("3_" + modbus.getRegister(),
                             (double) modbus.getRequestSize(), DataType.SI16AB,
                             ServerDataChangeSource.PROTOCOL_WRITE);
-                } catch (IllegalArgumentException e) {
-                    outOfRange(e);
                 } catch (Exception e) {
                     LoggerFactory.getLogger("io").error("Modbus FC_06 setServerData failed for register {}", modbus.getRegister(), e);
                 }
@@ -147,12 +141,6 @@ public class ModbusHandler extends MkHandler {
     private void writeMultipleRegisters(ModbusData modbusData, int start, byte[] values) {
         int count = values.length / 2;
         try {
-            int registerCount = modbusData.getHolding_registers().length;
-            if (start + count > registerCount) {
-                LoggerFactory.getLogger("io").warn("Modbus FC_16 ignored on device {}: registers {}..{} are out of range (0..{}).",
-                        target.getDevice().getName(), start, start + count - 1, registerCount - 1);
-                return;
-            }
             for (int i = 0; i < count; i++) {
                 if (modbusData.isBlockedForProtocolWrite("3_" + (start + i))) return;
             }
@@ -171,9 +159,45 @@ public class ModbusHandler extends MkHandler {
         }
     }
 
-    /** 장비 레지스터 수를 넘는 번지에 쓰려 했다. 값은 버리고 응답은 평소대로 나간다. 스택 없이 한 줄만 남긴다 */
-    private void outOfRange(IllegalArgumentException e) {
-        LoggerFactory.getLogger("io").warn("Modbus write ignored on device {}: {}", target.getDevice().getName(), e.getMessage());
+    /** Modbus 예외 코드 02. 요청한 번지(시작 + 개수)가 장비의 칸 수를 넘는다 */
+    static final int EXCEPTION_ILLEGAL_DATA_ADDRESS = 0x02;
+
+    /**
+     * 요청이 덮는 번지가 장비의 칸 수(설정 registers. 코일·접점·레지스터 모두 같은 수)를 넘는지.
+     * 읽기와 FC16 은 시작 + 개수, FC5·6 은 번지 하나를 본다. 걸쳐 있기만 해도 넘는 것이다(실제 장비와 같다).
+     */
+    static boolean outOfRange(Modbus modbus, int count) {
+        int start = modbus.getRegister();
+        switch (modbus.getFc()) {
+            case Modbus.FC_05:
+            case Modbus.FC_06:
+                return start >= count;
+            default:
+                return start + (modbus.getRequestSize() & 0xFFFF) > count;
+        }
+    }
+
+    /**
+     * 예외 응답: uid, FC | 0x80, 예외 코드. TCP 는 헤더 길이 3, RTU 는 뒤에 CRC 를 붙인다.
+     * 요청은 값을 읽거나 쓰지 않은 채로 끝난다.
+     */
+    private static ByteBuf exceptionResponse(ChannelHandlerContext ctx, Modbus modbus, int code) {
+        ByteBuf out = ctx.alloc().buffer(11);
+        if (modbus instanceof ModbusTCP) {
+            out.writeShort(((ModbusTCP) modbus).getTid());
+            out.writeShort(ModbusTCP.PROTOCOL_ID);
+            out.writeShort(3);
+        }
+        int pdu = out.writerIndex();
+        out.writeByte(modbus.getUid());
+        out.writeByte(modbus.getFc() | 0x80);
+        out.writeByte(code);
+        if (modbus instanceof ModbusRTU) {
+            byte[] toCRC = new byte[3];
+            out.getBytes(pdu, toCRC);
+            out.writeShort(Checksum.getCRC16(toCRC));
+        }
+        return out;
     }
 
     /**
