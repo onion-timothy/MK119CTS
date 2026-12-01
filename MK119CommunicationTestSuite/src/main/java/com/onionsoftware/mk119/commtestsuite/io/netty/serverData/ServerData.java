@@ -369,6 +369,11 @@ public abstract class ServerData {
         return new ArrayList<>(ServerDataCells.of(ServerDataCells.protocolOf(this), baseTarget, dataType));
     }
 
+    /** 프로토콜 쓰기(PROTOCOL_WRITE)가 레지스터 하나(target, SI16AB)에 쓰면 잠금에 막히는지. 여러 칸을 한 번에 쓰는 요청(Modbus FC16)이 미리 본다 */
+    public boolean isBlockedForProtocolWrite(String target) {
+        return isBlockedByLock(canonicalTarget(target), DataType.SI16AB, ServerDataChangeSource.PROTOCOL_WRITE);
+    }
+
     /**
      * 쓰기가 lock 에 막히는지. 규칙은 {@link ServerDataChangeSource#isBlockedBy} 가 정한다.
      * <p>

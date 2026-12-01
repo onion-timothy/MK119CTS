@@ -17,7 +17,9 @@ import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandlerContext;
 
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.Optional;
+import java.util.Set;
 
 public class ModbusHandler extends MkHandler {
     final SimulationService simulationService;
@@ -29,22 +31,23 @@ public class ModbusHandler extends MkHandler {
 
     @Override
     protected void generateBuffer(ChannelHandlerContext ctx, Object msg) {
-        ByteBuf out = ctx.alloc().buffer();
         Modbus modbus = (Modbus) msg;
+        // 응답 PDU(uid 부터 CRC 앞까지)는 length + 3 바이트다. TCP 헤더의 길이 칸과 RTU CRC 범위가 이것을 쓴다.
+        // 읽기는 uid·FC·byte count + 데이터 length 바이트, 쓰기(FC5·6·16)는 uid·FC + 주소·값(개수) 4바이트라 length 가 3 이다
         int length = modbus.getFc() == Modbus.FC_01 || modbus.getFc() == Modbus.FC_02 ? (int) Math.ceil((double) modbus.getRequestSize() / 8) : modbus.getRequestSize() * 2;
+        if (modbus.getFc() == Modbus.FC_05 || modbus.getFc() == Modbus.FC_06 || modbus.getFc() == Modbus.FC_16) length = 3;
 
-        if (modbus.getRequestSize() == 0x0080) {
+        // 128개 읽기 요청에는 응답하지 않는다(예전 동작). 쓰기(FC5·6·16)의 requestSize 는 값·개수라 여기 걸리면 안 된다
+        if (modbus.getFc() <= Modbus.FC_04 && modbus.getRequestSize() == 0x0080) {
             return;
         }
+        ByteBuf out = ctx.alloc().buffer();
 
         // TCP Header
         if (modbus instanceof ModbusTCP) {
             ModbusTCP tcp = (ModbusTCP) modbus;
             out.writeShort(tcp.getTid());
             out.writeShort(ModbusTCP.PROTOCOL_ID);
-            if(modbus.getFc() == Modbus.FC_16) {
-                length = 3;
-            }
             out.writeShort(length + 3);
         }
 
@@ -55,6 +58,7 @@ public class ModbusHandler extends MkHandler {
         Optional<Simulation> simulationOptional;
 
         if (target == null) {
+            out.release();
             ctx.close();
             return;
         }
@@ -85,7 +89,6 @@ public class ModbusHandler extends MkHandler {
                 }
                 break;
             case Modbus.FC_05:
-                length = 3;
                 out.writeShort(modbus.getRegister());
                 out.writeShort(modbus.getRequestSize());
                 // 응답은 쓰기 결과와 상관없이 그대로 나간다. lock 에 막혀 쓰지 못했으면 정지도 걸지 않는다.
@@ -100,7 +103,6 @@ public class ModbusHandler extends MkHandler {
                 if (coilApplied) applyStopOnControlFor(modbusData, "1_" + modbus.getRegister());
                 break;
             case Modbus.FC_06:
-                length = 3;
                 out.writeShort(modbus.getRegister());
                 out.writeShort(modbus.getRequestSize());
                 boolean registerApplied = false;
@@ -115,7 +117,8 @@ public class ModbusHandler extends MkHandler {
                 break;
             case Modbus.FC_16:
                 out.writeShort(modbus.getRegister());
-                out.writeShort(modbus.getParamter().length / 2);
+                out.writeShort(modbus.getRequestSize());
+                writeMultipleRegisters(modbusData, modbus.getRegister(), modbus.getParamter());
                 break;
         }
 
@@ -128,6 +131,32 @@ public class ModbusHandler extends MkHandler {
         }
 
         sendBuffer = out;
+    }
+
+    /**
+     * FC16: 레지스터 여럿을 한 번에 쓴다. 쓰기 하나이므로 덮는 칸 중 하나라도 더 높은 잠금에 막히면 전부 쓰지 않는다
+     * (ServerData 의 "덮는 셀 하나라도 잠겨 있으면 쓰기 전체를 건너뛴다" 와 같다). 응답은 FC5·6 처럼 결과와 상관없이 나간다.
+     * 쓴 칸에 걸린 Simulation 마다 stopOnControl 을 한 번씩 적용한다.
+     */
+    private void writeMultipleRegisters(ModbusData modbusData, int start, byte[] values) {
+        int count = values.length / 2;
+        try {
+            for (int i = 0; i < count; i++) {
+                if (modbusData.isBlockedForProtocolWrite("3_" + (start + i))) return;
+            }
+            Set<Simulation> written = new LinkedHashSet<>();
+            for (int i = 0; i < count; i++) {
+                String t = "3_" + (start + i);
+                short v = (short) (((values[i * 2] & 0xff) << 8) | (values[i * 2 + 1] & 0xff));
+                if (modbusData.setServerData(t, (double) v, DataType.SI16AB, ServerDataChangeSource.PROTOCOL_WRITE)) {
+                    Simulation sim = modbusData.simulationFor(t);
+                    if (sim != null) written.add(sim);
+                }
+            }
+            for (Simulation sim : written) simulationService.applyStopOnControl(sim);
+        } catch (Exception e) {
+            LoggerFactory.getLogger("io").error("Modbus FC_16 setServerData failed for registers {}..{}", start, start + count - 1, e);
+        }
     }
 
     /**

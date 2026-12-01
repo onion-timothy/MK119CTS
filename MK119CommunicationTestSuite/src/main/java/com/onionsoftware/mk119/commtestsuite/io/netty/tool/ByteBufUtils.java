@@ -504,6 +504,24 @@ public class ByteBufUtils {
 
     }
 
+    /**
+     * FC16(Write Multiple Registers)의 quantity·byte count·값. requestSize 에 quantity, paramter 에 값 바이트를 넣는다.
+     * quantity 는 1~123(Modbus 규격), byte count 는 quantity×2 여야 한다.
+     */
+    private static boolean readWriteMultiple(ByteBuf in, Modbus modbus) {
+        int quantity = in.readUnsignedShort();
+        int byteCount = in.readUnsignedByte();
+        if (quantity < 1 || quantity > 123 || byteCount != quantity * 2 || in.readableBytes() < byteCount) {
+            LoggerFactory.getLogger("io").error("Modbus FC16 invalid quantity or byte count. {}, {}", quantity, byteCount);
+            return false;
+        }
+        byte[] parameter = new byte[byteCount];
+        in.readBytes(parameter);
+        modbus.setRequestSize((short) quantity);
+        modbus.setParamter(parameter);
+        return true;
+    }
+
     public static Modbus parseModbusPacket(ByteBuf in, int uid, int type) {
         if (type == Modbus.MODBUS_TCP) {
             ModbusTCP modbusTcp = new ModbusTCP();
@@ -536,24 +554,23 @@ public class ByteBufUtils {
 
             modbusTcp.setRegister(in.readUnsignedShort());
             if(modbusTcp.getFc() == Modbus.FC_16) {
-                int paramSize_register = in.readShort();
-                int paramSize_byte = in.readByte();
-                if(paramSize_byte == paramSize_register * 2) {
-                    byte[] parameter = new byte[paramSize_byte];
-                    in.readBytes(parameter);
-                    modbusTcp.setParamter(parameter);
-                } else {
-                    LoggerFactory.getLogger("io").error("Modbus FC16 invalid paramter size. {}, {}", paramSize_register, paramSize_byte);
-                    return null;
-                }
+                if (!readWriteMultiple(in, modbusTcp)) return null;
             } else {
                 modbusTcp.setRequestSize(in.readShort());
             }
             return modbusTcp;
         } else if (type == Modbus.MODBUS_RTU) {
             ModbusRTU modbusRtu = new ModbusRTU();
-            byte[] cpyBuf = new byte[6];
-            in.getBytes(0, cpyBuf, 0, 6);
+            // CRC 는 CRC 앞까지 전부에 건다. FC16 은 byte count(7번째 바이트) 만큼 데이터가 더 붙는다
+            int start = in.readerIndex();
+            int body = 6;
+            if (in.readableBytes() >= 7 && in.getByte(start + 1) == Modbus.FC_16) body = 7 + (in.getUnsignedByte(start + 6));
+            if (in.readableBytes() < body + 2) {
+                LoggerFactory.getLogger("io").error("Modbus RTU frame too short. {} byte(s), need {}.", in.readableBytes(), body + 2);
+                return null;
+            }
+            byte[] cpyBuf = new byte[body];
+            in.getBytes(start, cpyBuf, 0, body);
             short crc = Checksum.getCRC16(cpyBuf);
 
             modbusRtu.setUid(in.readByte());
@@ -567,8 +584,12 @@ public class ByteBufUtils {
                 LoggerFactory.getLogger("io").error("Modbus Invalid function code. {}", modbusRtu.getFc());
                 return null;
             }
-            modbusRtu.setRegister(in.readShort());
-            modbusRtu.setRequestSize(in.readShort());
+            modbusRtu.setRegister(in.readUnsignedShort());
+            if (modbusRtu.getFc() == Modbus.FC_16) {
+                if (!readWriteMultiple(in, modbusRtu)) return null;
+            } else {
+                modbusRtu.setRequestSize(in.readShort());
+            }
             modbusRtu.setCrc(in.readShort());
             if (crc != modbusRtu.getCrc()) {
                 LoggerFactory.getLogger("io").error("Modbus CRC Error.");
