@@ -197,7 +197,8 @@
         MODBUS: 'e.g. 3_10 (register) or 1_3 (coil)', XGT_PLC: 'e.g. %DW10',
         ETHERNET_IP: 'Tag name, e.g. TAG1', SNMP: 'OID of a registered simulation',
         GENERIC: 'Target of the protocol definition', BACNET: 'e.g. analog_value 1',
-        OPC_AGENT: 'Index, e.g. 7', DAEYUN_RCU: '@RCUAI_<n>, @RCUDI_<n> or a definition target'
+        OPC_AGENT: 'Index, e.g. 7', DAEYUN_RCU: '@RCUAI_<n>, @RCUDI_<n> or a definition target',
+        OPC_UA: 'Node id of a registered simulation, e.g. ns=2;s=Tag1'
     };
 
     let timeline, table, devices = [], model = { items: [] }, shown = { items: [], end: 0 }, selected = null, order = 0;   // order: uid 발급용
@@ -459,7 +460,7 @@
      * 등록된 Simulation 이 있는 target 에만 쓸 수 있는 프로토콜(서버 규칙 A4). 목록에서만 고른다.
      * GENERIC 은 프로토콜 정의의 타겟이면 되므로 조각(CtsTargetAid)으로도 고른다.
      */
-    const LIST_ONLY = ['SNMP', 'BACNET', 'ETHERNET_IP'];
+    const LIST_ONLY = ['SNMP', 'BACNET', 'ETHERNET_IP', 'OPC_UA'];
     const simsOfDevice = {};       // deviceId → Promise<[Simulation]>
     let targetPick = null;         // 목록에서 고른 Simulation 의 data type {uid, type}. onCellEdited 가 행의 Type 에 넣는다
     let closeTargetPop = null;     // 열려 있는 팝오버를 닫는다. Tabulator 가 편집을 끝내 버릴 때 쓴다

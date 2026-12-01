@@ -421,6 +421,8 @@ public class TestPlanValidator {
         // 숫자 번지는 앞자리 0 을 뗀다(3_000 → 3_0). Simulation 도 같은 표기로 저장된다
         if (target != null && device != null) {
             target = ServerDataCells.normalizeAddress(device.getProtocol(), target);
+            // OPC UA 는 NodeId 표기를 맞춘다(s=A → ns=2;s=A). Simulation 도 같은 표기로 저장된다
+            if (device.getProtocol() == Protocol.OPC_UA) target = ServerDataCells.canonical(Protocol.OPC_UA, target);
         }
         // EtherNet/IP target 은 태그 이름이다. 예전 형식의 접두어는 떼되, 타입 대조에는 쓴다
         String legacyPrefix = null;
@@ -518,7 +520,7 @@ public class TestPlanValidator {
             }
         }
         // A4 — 맵 기반 저장이거나 시뮬레이션이 곧 object·태그인 프로토콜은 등록된 target 에만 쓴다
-        if (p == Protocol.SNMP || p == Protocol.BACNET || p == Protocol.ETHERNET_IP) {
+        if (ServerDataCells.SIMULATION_DEFINED_TARGETS.contains(p)) {
             if (!ctx.simulationTargets(device).contains(target)) {
                 err(out, "A4", "target", index, row, "No simulation with target \"" + target + "\" on device \""
                         + device.getName() + "\". " + p + " can only write to a registered simulation target.");
@@ -537,6 +539,17 @@ public class TestPlanValidator {
                 return dataType;
             }
             if (dataType == null) return tagType;
+        }
+        // A6 — OPC UA 노드도 타입이 하나다(docs/OPC_UA_SIMULATION_DESIGN.md §10.1). 노드의 OPC UA 타입과 다르면 거절한다
+        if (p == Protocol.OPC_UA) {
+            DataType nodeType = ctx.tagType(device, target);
+            if (nodeType != null && dataType != null && dataType != nodeType) {
+                err(out, "A6", "dataType", index, row, "Node \"" + target + "\" is "
+                        + com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaTypes.kindOf(nodeType, p, target).uaName()
+                        + " (" + nodeType + "). This action would write " + dataType + ".");
+                return dataType;
+            }
+            if (dataType == null) return nodeType;
         }
         // A6·A7 — 타입이 target 에 맞아야 한다(DataTypeRules). Modbus 레지스터와 XGT 는 dataType 이 있어야 한다.
         // REST 쓰기와 같은 규칙(ServerDataValueRules)이다
@@ -584,8 +597,9 @@ public class TestPlanValidator {
             Set<String> s = new HashSet<>();
             for (Simulation sim : simulationsOf(device.getId())) {
                 if (sim.getTarget() == null) continue;
-                s.add(device.getProtocol() == Protocol.ETHERNET_IP ? EthernetIPTypes.tagOf(sim.getTarget())
-                        : ServerDataCells.normalizeAddress(device.getProtocol(), sim.getTarget()));
+                Protocol p = device.getProtocol();
+                s.add(p == Protocol.ETHERNET_IP || p == Protocol.OPC_UA ? ServerDataCells.canonical(p, sim.getTarget())
+                        : ServerDataCells.normalizeAddress(p, sim.getTarget()));
             }
             return s;
         }
@@ -593,7 +607,8 @@ public class TestPlanValidator {
         /** EtherNet/IP 태그의 타입. 그 태그로 등록된 Simulation 의 첫 정책이 정한다. */
         DataType tagType(Device device, String tag) {
             for (Simulation sim : simulationsOf(device.getId())) {
-                if (tag.equals(EthernetIPTypes.tagOf(sim.getTarget())) && sim.getPolicies() != null
+                // EtherNet/IP 는 태그 이름, OPC UA 는 정규화한 NodeId 로 맞춘다
+                if (tag.equals(ServerDataCells.canonical(device.getProtocol(), sim.getTarget())) && sim.getPolicies() != null
                         && !sim.getPolicies().isEmpty()) {
                     return sim.getPolicies().get(0).getData_type();
                 }

@@ -169,6 +169,27 @@
             </div>
         </div>
     </div>
+
+    <div class="ed-proto" data-protocol="OPC_UA">
+        <div class="row g-2">
+            <div class="col-6">
+                <label class="form-label" for="ua-path">Endpoint path</label>
+                <input type="text" class="form-control" id="ua-path" placeholder="Blank = /">
+            </div>
+            <div class="col-6">
+                <label class="form-label" for="ua-sessions">Max sessions</label>
+                <input type="text" class="form-control" id="ua-sessions" inputmode="numeric" placeholder="Blank = 100">
+            </div>
+            <div class="col-12">
+                <label class="form-label" for="ua-ns">Namespace URI</label>
+                <input type="text" class="form-control" id="ua-ns" placeholder="Blank = urn:onionsoftware:cts:&lt;device name&gt;">
+            </div>
+            <div class="col-6">
+                <label class="form-label" for="ua-history">History size</label>
+                <input type="text" class="form-control" id="ua-history" inputmode="numeric" placeholder="Per node. 0 = off, blank = 1000">
+            </div>
+        </div>
+    </div>
 </th:block>
 
 <!--

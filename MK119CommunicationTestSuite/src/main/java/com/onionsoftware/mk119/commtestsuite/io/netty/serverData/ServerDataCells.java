@@ -17,6 +17,7 @@ import java.util.Locale;
  *   MODBUS      레지스터 / 비트 한 칸. FC3/FC4 는 dataType 폭만큼 (UI32 → 3_10, 3_11)
  *   XGT_PLC     byte 번지. W 는 2칸, D 는 4칸 (%DW10 → %DB20, %DB21)
  *   ETHERNET_IP 태그 이름 (REAL@TAG1 → TAG1)
+ *   OPC_UA      NodeId 한 칸 (s=A → ns=2;s=A). 노드 하나가 값 하나다
  *   그 밖       target 그대로
  * </pre>
  */
@@ -24,11 +25,29 @@ public final class ServerDataCells {
     private ServerDataCells() {
     }
 
-    /** target 의 내부 표기. 번지 숫자의 앞자리 0 을 떼고, XGT 는 대문자, EtherNet/IP 는 태그 이름. */
+    /**
+     * 등록된 Simulation target 에만 쓸 수 있는 프로토콜(Test Plan A4, REST 쓰기). 값이 target 이름의 맵에 살거나
+     * Simulation 이 곧 object·태그·노드라 등록하지 않은 이름에는 쓸 자리가 없다(docs/OPC_UA_SIMULATION_DESIGN.md §10.1).
+     */
+    public static final java.util.Set<Protocol> SIMULATION_DEFINED_TARGETS = java.util.Collections.unmodifiableSet(
+            java.util.EnumSet.of(Protocol.SNMP, Protocol.BACNET, Protocol.ETHERNET_IP, Protocol.OPC_UA));
+
+    /**
+     * target 하나에 Simulation 하나, 타입 하나인 프로토콜(Test Plan A6, 중복 등록 검사). 태그·노드의 타입이 곧 계약이라
+     * 다른 타입으로 쓰거나 같은 target 을 두 번 등록하지 않는다.
+     */
+    public static final java.util.Set<Protocol> SINGLE_TYPE_TARGETS = java.util.Collections.unmodifiableSet(
+            java.util.EnumSet.of(Protocol.ETHERNET_IP, Protocol.OPC_UA));
+
+    /**
+     * target 의 내부 표기. 번지 숫자의 앞자리 0 을 떼고, XGT 는 대문자, EtherNet/IP 는 태그 이름,
+     * OPC UA 는 {@code ns=2;s=…}/{@code ns=2;i=…} 로 맞춘 NodeId(문자열 식별자의 대소문자는 그대로).
+     */
     public static String canonical(Protocol protocol, String target) {
         if (target == null) return null;
         if (protocol == Protocol.XGT_PLC) return normalizeAddress(protocol, target).toUpperCase(Locale.ROOT);
         if (protocol == Protocol.ETHERNET_IP) return EthernetIPTypes.tagOf(target);
+        if (protocol == Protocol.OPC_UA) return com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaNodeIds.canonical(target);
         return normalizeAddress(protocol, target);
     }
 
@@ -148,6 +167,7 @@ public final class ServerDataCells {
         if (sd instanceof ModbusData) return Protocol.MODBUS;
         if (sd instanceof XGTData) return Protocol.XGT_PLC;
         if (sd instanceof EthernetIPData) return Protocol.ETHERNET_IP;
+        if (sd instanceof OpcUaData) return Protocol.OPC_UA;
         if (sd instanceof DaeyunData) return Protocol.DAEYUN_RCU;
         if (sd instanceof SnmpData) return Protocol.SNMP;
         if (sd instanceof OPCAgentData) return Protocol.OPC_AGENT;

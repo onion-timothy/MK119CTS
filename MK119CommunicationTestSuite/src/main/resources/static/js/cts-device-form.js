@@ -39,9 +39,12 @@
                        note: 'Writes simulated values into a database over JDBC.' },
         ETHERNET_IP: { text: 'Ethernet/IP',  transports: ['TCP'], port: { TCP: 44818 },
                        note: 'EtherNet/IP adapter with explicit and implicit messaging.' },
+        // docs/OPC_UA_SIMULATION_DESIGN.md §8
+        OPC_UA:      { text: 'OPC UA',       transports: ['TCP'], port: { TCP: 4840 },
+                       note: 'OPC UA server (opc.tcp). Each simulation target is a variable node.' },
     };
     const PROTOCOL_ORDER = ['GENERIC', 'MODBUS', 'XGT_PLC', 'DAEYUN_RCU', 'SNMP', 'BACNET',
-                            'OPC_AGENT', 'DB', 'ETHERNET_IP'];
+                            'OPC_AGENT', 'DB', 'ETHERNET_IP', 'OPC_UA'];
 
     /**
      * 프로토콜별 통신 설정. key 는 communicationSettings 의 이름, id 는 입력칸.
@@ -50,6 +53,9 @@
      *   range   : 슬라이더(CtsRange). 정수로 저장한다
      *   min/max : 정수 칸
      *   ipv4    : IPv4 주소
+     *   optional: 빈 칸을 허용한다. 값이 있을 때만 나머지 규칙을 본다
+     *   match   : 값이 맞아야 하는 꼴 [정규식, 틀렸을 때의 문구]
+     *   notPrefix: 이것으로 시작하면 안 된다 [접두어, 문구]
      */
     const SETTINGS = {
         MODBUS: [
@@ -97,6 +103,17 @@
             { key: 'implicit_t2o_assy_size', id: 'eip-t2o-size', label: 'T→O assembly size', min: 0, max: INT_MAX },
             { key: 'implicit_o2t_assy_size', id: 'eip-o2t-size', label: 'O→T assembly size', min: 0, max: INT_MAX },
         ],
+        // docs/OPC_UA_SIMULATION_DESIGN.md §8. 모두 비워도 된다(비우면 기본값)
+        OPC_UA: [
+            { key: 'endpointPath', id: 'ua-path', label: 'Endpoint path', optional: true,
+              match: [/^\/\S*$/, 'Endpoint path must start with "/" and contain no spaces.'] },
+            { key: 'namespaceUri', id: 'ua-ns', label: 'Namespace URI', optional: true,
+              match: [/^\S+$/, 'Namespace URI cannot contain spaces.'],
+              notPrefix: ['urn:onionsoftware:cts:server:',
+                          'Namespace URI cannot start with "urn:onionsoftware:cts:server:". That name belongs to the server itself.'] },
+            { key: 'maxSessions', id: 'ua-sessions', label: 'Max sessions', min: 1, max: 1000, optional: true },
+            { key: 'historySize', id: 'ua-history', label: 'History size', min: 0, max: 10000, optional: true },
+        ],
     };
 
     // ── 검사 (DOM 없음) ─────────────────────────────────────
@@ -120,7 +137,7 @@
     /** 칸 하나의 문제. 없으면 null */
     function problemOf(s, value) {
         const v = value == null ? '' : String(value);
-        if (v.trim() === '') return s.label + ' cannot be empty.';
+        if (v.trim() === '') return s.optional ? null : s.label + ' cannot be empty.';
         if (s.options) {
             return s.options.some(o => o.v === v.trim()) ? null : s.label + ' must be ' + optionText(s) + '.';
         }
@@ -131,6 +148,35 @@
             }
         }
         if (s.ipv4 && !isIpv4(v)) return s.label + ' must be an IPv4 address.';
+        if (s.match && !s.match[0].test(v.trim())) return s.match[1];
+        if (s.notPrefix && v.trim().startsWith(s.notPrefix[0])) return s.notPrefix[1];
+        return null;
+    }
+
+    /**
+     * 게이트웨이 하위 장비 목록의 첫 문제(docs/OPC_UA_SIMULATION_DESIGN.md §10.4). 없으면 null.
+     * 서버 DeviceSettingsValidator.memberProblem 과 같은 순서·문구다.
+     *   devices  : { id: {name, protocol} } 지금 있는 장비
+     *   previous : 이미 저장된 하위 장비 id. 그 사이 지워진 장비도 그대로 둘 수 있다
+     */
+    function memberProblem(protocol, selfId, ids, devices, previous) {
+        if (!ids || !ids.length) return null;
+        if (protocol !== 'OPC_UA') return 'Only OPC UA devices can have member devices.';
+        const seen = {};
+        for (let i = 0; i < ids.length; i++) {
+            const raw = ids[i];
+            const id = /^-?\d{1,9}$/.test(String(raw).trim()) ? parseInt(String(raw).trim(), 10) : null;
+            const info = id == null ? null : devices[id];
+            if (id != null && seen[id]) return 'Member device "' + (info ? info.name : '#' + id) + '" is listed twice.';
+            if (id != null) seen[id] = true;
+            if (id != null && selfId != null && id === Number(selfId)) return 'A device cannot be a member of itself.';
+            if (!info) {
+                if (id != null && (previous || []).map(Number).indexOf(id) >= 0) continue;
+                return 'Member device ' + String(raw) + ' does not exist.';
+            }
+            if (info.protocol === 'OPC_UA') return 'An OPC UA device cannot be a member of another OPC UA device.';
+            if (info.protocol === 'DB') return 'DB devices have no server data and cannot be members.';
+        }
         return null;
     }
 
@@ -296,6 +342,7 @@
     }
 
     global.CtsDeviceForm = {
+        memberProblem: memberProblem,
         PROTOCOLS: PROTOCOLS, PROTOCOL_ORDER: PROTOCOL_ORDER, SETTINGS: SETTINGS,
         problems: problems, definitionProblems: definitionProblems, forSave: forSave, setting: setting,
         mount: mount, read: read, fill: fill, show: show, mark: mark,

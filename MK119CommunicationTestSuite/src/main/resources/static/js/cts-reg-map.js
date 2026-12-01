@@ -461,6 +461,7 @@
             return p === 'BACNET' ? 'BACnet Objects'
                 : p === 'SNMP' ? 'OIDs'
                 : p === 'ETHERNET_IP' ? 'Tags'
+                : p === 'OPC_UA' ? 'Nodes'
                 : 'Registered targets';
         }
     }

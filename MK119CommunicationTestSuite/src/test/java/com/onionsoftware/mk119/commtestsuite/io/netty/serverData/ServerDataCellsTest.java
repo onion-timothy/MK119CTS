@@ -21,6 +21,16 @@ class ServerDataCellsTest {
     }
 
     @Test
+    void opcUaNodeIdIsOneCellInCanonicalForm() {
+        // docs/OPC_UA_SIMULATION_DESIGN.md §4.3: ns 를 빼도 같은 노드, 앞자리 0·공백은 뗀다, 문자열 식별자의 대소문자는 가린다
+        assertEquals(Collections.singletonList("ns=2;s=A.B"), ServerDataCells.of(Protocol.OPC_UA, "s=A.B", DataType.FP64HA));
+        assertEquals("ns=2;i=10", ServerDataCells.canonical(Protocol.OPC_UA, "ns=02;i=0010"));
+        assertEquals("ns=2;s=A", ServerDataCells.canonical(Protocol.OPC_UA, " ns=2;s=A "));
+        org.junit.jupiter.api.Assertions.assertNotEquals(ServerDataCells.canonical(Protocol.OPC_UA, "ns=2;s=a"), ServerDataCells.canonical(Protocol.OPC_UA, "ns=2;s=A"));
+        assertEquals("Tag1", ServerDataCells.canonical(Protocol.OPC_UA, "Tag1"));   // 읽을 수 없으면 그대로(검사가 따로 알린다)
+    }
+
+    @Test
     void xgtByteAddresses() {
         assertEquals(Arrays.asList("%DB20", "%DB21"), ServerDataCells.of(Protocol.XGT_PLC, "%dw10", DataType.UI16AB));
         assertEquals(Arrays.asList("%MB4", "%MB5", "%MB6", "%MB7"), ServerDataCells.of(Protocol.XGT_PLC, "%MD1", DataType.UI32AD));

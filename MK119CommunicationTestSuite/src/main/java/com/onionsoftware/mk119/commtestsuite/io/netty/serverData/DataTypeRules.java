@@ -23,6 +23,8 @@ import java.util.Locale;
  *   DAEYUN_RCU  @RCUDI_n              BINARY
  *               @RCUAI_n              INTEGER          (16비트 부호)
  *               그 밖 (TX 필드)        INTEGER, FLOAT, BINARY
+ *   OPC_UA      노드                   FP64HA, FP32DA, SI32DA, UI32DA, SI16BA, UI16BA, SI8, UI8, SI64HA, BINARY
+ *                                     (OPC UA 의 Double·Float·Int32 … Boolean. 바이트 순서는 보이지 않아 하나씩만 둔다)
  *   SNMP, GENERIC, OPC_AGENT, DB      INTEGER, FLOAT, BINARY
  * </pre>
  * 목록의 첫 타입이 화면의 기본값이다.
@@ -37,6 +39,11 @@ public final class DataTypeRules {
 
     public static final List<DataType> ETHERNET_IP = Collections.unmodifiableList(
             Arrays.asList(DataType.SI8, DataType.SI16BA, DataType.SI32DA, DataType.FP32DA, DataType.BINARY));
+
+    /** OPC UA 노드의 타입. 순서는 docs/OPC_UA_SIMULATION_DESIGN.md §5 의 표 — 첫 항목(Double)이 기본값 */
+    public static final List<DataType> OPC_UA = Collections.unmodifiableList(
+            Arrays.asList(DataType.FP64HA, DataType.FP32DA, DataType.SI32DA, DataType.UI32DA, DataType.SI16BA,
+                    DataType.UI16BA, DataType.SI8, DataType.UI8, DataType.SI64HA, DataType.BINARY));
 
     private static final List<DataType> BINARY_ONLY = Collections.singletonList(DataType.BINARY);
     private static final List<DataType> INTEGER_ONLY = Collections.singletonList(DataType.INTEGER);
@@ -90,6 +97,8 @@ public final class DataTypeRules {
             }
             case ETHERNET_IP:
                 return ETHERNET_IP;
+            case OPC_UA:
+                return OPC_UA;
             case BACNET: {
                 String lower = t.toLowerCase(Locale.ROOT);
                 if (lower.startsWith("binary_")) return BINARY_ONLY;

@@ -28,7 +28,7 @@ class TestPlanValidatorTest {
     private TestPlanValidator validator;
     private TestPlanService testPlanService;
 
-    private static final int MODBUS = 1, XGT = 2, SNMP = 3, DB = 4, DAEYUN = 5, BACNET = 6, EIP = 7;
+    private static final int MODBUS = 1, XGT = 2, SNMP = 3, DB = 4, DAEYUN = 5, BACNET = 6, EIP = 7, UA = 8;
 
     @BeforeEach
     void setUp() {
@@ -42,7 +42,11 @@ class TestPlanValidatorTest {
                 device(DB, "db", Protocol.DB, null),
                 device(DAEYUN, "dy", Protocol.DAEYUN_RCU, null),
                 device(BACNET, "bac", Protocol.BACNET, null),
-                device(EIP, "eip", Protocol.ETHERNET_IP, null)));
+                device(EIP, "eip", Protocol.ETHERNET_IP, null),
+                device(UA, "ua", Protocol.OPC_UA, null)));
+        when(simulationService.selectSimulationsByDeviceId(UA)).thenReturn(Arrays.asList(
+                simulation("ns=2;s=Boiler1.Temperature", DataType.FP64HA),
+                simulation("ns=2;i=7", DataType.SI16BA)));
         when(simulationService.selectSimulationsByDeviceId(EIP)).thenReturn(Arrays.asList(
                 simulation("TAG1", DataType.FP32DA),
                 simulation("REAL@OLD", DataType.FP32DA),      // 아직 옮기지 않은 예전 형식
@@ -294,6 +298,21 @@ class TestPlanValidatorTest {
         // A10 dataType 이 없으면 태그의 타입으로 값을 본다: BINARY 태그에 2
         assertRule("A10", validator.validatePlan(plan("E", action(EIP, "FLAG", 2, null, null, 0, null)), null));
         assertTrue(validator.validatePlan(plan("E", action(EIP, "FLAG", 1, null, null, 0, null)), null).isOk());
+    }
+
+    @Test
+    void opcUaWritesRegisteredNodesWithTheirType() {
+        // ns 를 빼고 적어도 같은 노드다. 저장은 ns=2; 를 붙인 표기로(§4.3)
+        TestPlanValidator.Outcome ok = validator.validatePlan(plan("U", action(UA, "s=Boiler1.Temperature", 1.5, null, null, 0, null)), null);
+        assertTrue(ok.isOk(), () -> rules(ok).toString());
+        assertEquals("ns=2;s=Boiler1.Temperature", ok.getPlan().getActions().get(0).getTarget());
+        assertTrue(validator.validatePlan(plan("U", action(UA, "ns=02;i=0007", -3, "SI16BA", null, 0, null)), null).isOk());
+        // A4 등록되지 않은 노드, A3 형식이 틀린 노드
+        assertRule("A4", validator.validatePlan(plan("U", action(UA, "ns=2;s=Nope", 1, null, null, 0, null)), null));
+        // A6 노드와 다른 타입
+        assertRule("A6", validator.validatePlan(plan("U", action(UA, "ns=2;i=7", 1, "SI32DA", null, 0, null)), null));
+        // A10 dataType 이 없으면 노드의 타입(Int16)으로 값을 본다
+        assertRule("A10", validator.validatePlan(plan("U", action(UA, "ns=2;i=7", 40000, null, null, 0, null)), null));
     }
 
     @Test

@@ -11,6 +11,12 @@ import java.util.List;
 @RequiredArgsConstructor
 public class GroupService {
     private final GroupRepository groupRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaRuntime opcUaRuntime;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.onionsoftware.mk119.commtestsuite.db.repository.DeviceRepository deviceRepository;
 
     public void makeRootGroup(){
         if(groupRepository.count() == 0){
@@ -34,6 +40,15 @@ public class GroupService {
     }
 
     public void deleteGroup(Integer id) {
+        // 장비는 JPA cascade 로 함께 지워진다. 게이트웨이의 그 장비 노드가 Bad_ConfigurationError 를 내도록 먼저 알린다(OPC UA 설계 §8.2)
+        // 장비 목록은 지연 로딩이라 트랜잭션 밖에서 만지면 실패한다. 그룹 id 로 따로 찾는다. 알리지 못해도 삭제는 막지 않는다
+        if (opcUaRuntime != null && deviceRepository != null) {
+            try {
+                deviceRepository.findDevicesByGroupId(id).forEach(d -> opcUaRuntime.onDeviceDeleted(d.getId()));
+            } catch (RuntimeException e) {
+                org.slf4j.LoggerFactory.getLogger("agent").warn("Could not tell OPC UA gateways about devices of group {}.", id, e);
+            }
+        }
         groupRepository.deleteById(id);
     }
 

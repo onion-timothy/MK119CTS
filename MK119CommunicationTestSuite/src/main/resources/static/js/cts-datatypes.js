@@ -9,6 +9,8 @@
         'FP32AD', 'FP32CB', 'FP32BC', 'FP32DA', 'FP64AH', 'FP64GB', 'FP64BG', 'FP64HA'];
     const PLAIN = ['INTEGER', 'FLOAT', 'BINARY'];
     const ETHERNET_IP = ['SI8', 'SI16BA', 'SI32DA', 'FP32DA', 'BINARY'];
+    // OPC UA 노드 타입(Double, Float, Int32, UInt32, Int16, UInt16, SByte, Byte, Int64, Boolean). docs/OPC_UA_SIMULATION_DESIGN.md §5
+    const OPC_UA = ['FP64HA', 'FP32DA', 'SI32DA', 'UI32DA', 'SI16BA', 'UI16BA', 'SI8', 'UI8', 'SI64HA', 'BINARY'];
     const ALL = SIZED.concat(PLAIN);
 
     function bytesOf(t) {
@@ -44,6 +46,8 @@
             }
             case 'ETHERNET_IP':
                 return ETHERNET_IP.slice();
+            case 'OPC_UA':
+                return OPC_UA.slice();
             case 'BACNET': {
                 const lower = t.toLowerCase();
                 if (lower.indexOf('binary_') === 0) return ['BINARY'];

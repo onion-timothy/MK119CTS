@@ -18,6 +18,8 @@ public class IOServerFactory {
     private final org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler taskScheduler;
     /** GENERIC·DAEYUN_RCU 의 프로토콜 정의 (docs/PROTOCOL_ENGINE_DESIGN.md) */
     private final com.onionsoftware.mk119.commtestsuite.protocol.DefinitionRegistry definitionRegistry;
+    /** OPC UA 장비가 나눠 쓰는 것 (docs/OPC_UA_SIMULATION_DESIGN.md §3.1) */
+    private final com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaRuntime opcUaRuntime;
 
     private com.onionsoftware.mk119.commtestsuite.protocol.ProtocolEngine engine(IOServer server) {
         return com.onionsoftware.mk119.commtestsuite.io.netty.protocol.ProtocolRuntime.engineFor(server, definitionRegistry, simulationService);
@@ -27,7 +29,10 @@ public class IOServerFactory {
     @Scope("prototype")
     public IOServer ioServer(Device device) {
         device.getCommunicationSettings().put("transport", device.getTransport().name());
-        IOServer ioServer = new IOServer(device);
+        // OPC UA 는 Netty 부트스트랩 대신 Milo 서버를 띄운다. 나머지(ServerData·에러·대시보드)는 같다
+        IOServer ioServer = device.getProtocol() == com.onionsoftware.mk119.commtestsuite.enums.Protocol.OPC_UA
+                ? new com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaIOServer(device, opcUaRuntime, simulationService)
+                : new IOServer(device);
         ioServer.setTaskScheduler(taskScheduler);
         ioServer.setServerData(serverData(device));
         return ioServer;
@@ -60,6 +65,8 @@ public class IOServerFactory {
                 return new EthernetIPData(device.getCommunicationSettings());
             case BACNET:
                 return new BACnetData(bacnetService);
+            case OPC_UA:
+                return new OpcUaData(com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaIOServer.historySizeOf(device));
             default:
                 return null;
         }

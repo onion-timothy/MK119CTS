@@ -360,6 +360,7 @@
             'OPC_AGENT': '{taglist_index}<br><i>e.g. <b>30</b></i>',
             'DB': 'SQL with ${policy ID} placeholders<br><i>e.g. <b>UPDATE ubms_voltage_curr SET voltage1=${v1},voltage2=${v2} WHERE uid=1</b></i>',
             'ETHERNET_IP': '{tag}[{element}] — the CIP type follows the data type<br><i>e.g. <b>sys_runtime_acc[0]</b></i>',
+            'OPC_UA': 'ns=2;s={name} or ns=2;i={number} — one node per simulation<br><i>e.g. <b>ns=2;s=Boiler1.Temperature</b></i>',
         };
 
         document.addEventListener('DOMContentLoaded', function () {
@@ -380,6 +381,7 @@
                 $('#enabled').val(simulation.enabled);
                 $('#interval').val(simulation.interval)
                 $('#stopOnControl').val(simulation.stopOnControl != null ? simulation.stopOnControl : 0);
+                $('#readOnly').prop('checked', simulation.readOnly === 1);
                 for (let i = 0; i < simulation.policies.length; i++) {
                     $('#policies-'+i+'-id').val(simulation.policies[i].id);
 
@@ -600,6 +602,8 @@
             sim.device = device;
             sim.name = $('#name').val();
             sim.stopOnControl = parseInt($('#stopOnControl').val()) || 0;
+            // OPC UA 노드의 읽기 전용(docs/OPC_UA_SIMULATION_DESIGN.md §8.1). 다른 프로토콜은 늘 0
+            sim.readOnly = device.protocol === 'OPC_UA' && $('#readOnly').prop('checked') ? 1 : 0;
 
             if(simulation) {
                 sim.id = simulation.id;
@@ -1003,6 +1007,16 @@
                                     <small class="form-hint">
                                         Seconds to pause after a client write.
                                         0 never pauses, -1 disables the simulation.
+                                    </small>
+                                </div>
+                                <div class="col-12" id="readOnly-group" th:style="${device != null && device.protocol != null && device.protocol.name() == 'OPC_UA'} ? '' : 'display:none'">
+                                    <label class="form-check">
+                                        <input type="checkbox" class="form-check-input" id="readOnly">
+                                        <span class="form-check-label">Read only</span>
+                                    </label>
+                                    <small class="form-hint">
+                                        OPC UA clients get Bad_NotWritable when they write this node.
+                                        Simulations, Test Plans and the Server Data editor still write it.
                                     </small>
                                 </div>
                                 <div class="col-12">

@@ -430,6 +430,48 @@
             duplicate: 'error',
         },
 
+        // OPC UA NodeId. 서버 OpcUaNodeIds 와 같은 규칙(docs/OPC_UA_SIMULATION_DESIGN.md §4.2·§10.2). ns 를 빼면 2 로 본다
+        OPC_UA: {
+            format: 'ns=2;s=<name> or ns=2;i=<number>',
+            parts(v) {
+                return [
+                    { key: 'kind', label: 'Identifier', kind: 'select', options: [
+                        { v: 's', t: 's · String' }, { v: 'i', t: 'i · Numeric' }] },
+                    v.kind === 'i'
+                        ? { key: 'id', label: 'Number', kind: 'number', next: true, width: 200 }
+                        : { key: 'id', label: 'Name', kind: 'text', width: 300, placeholder: 'e.g. Boiler1.Temperature' },
+                ];
+            },
+            defaults: () => ({ kind: 's', id: '' }),
+            parse(t) {
+                const m = /^(?:ns=0*2;)?\s*([si])=(.*)$/i.exec(t);
+                if (!m) return null;
+                const kind = m[1].toLowerCase(), id = m[2].trim();
+                if (kind === 'i' && id !== '' && !/^\d+$/.test(id)) return null;
+                return { kind: kind, id: kind === 'i' && id !== '' ? String(parseInt(id, 10)) : id };
+            },
+            build: v => 'ns=2;' + v.kind + '=' + v.id,
+            check(v) {
+                if (v.id === '') return [{ level: 'error', text: v.kind === 'i' ? 'Enter a node number.' : 'Enter a node name.' }];
+                if (v.kind === 'i') {
+                    const p = rangeProblem('a node number', intOf(v.id), 0, 4294967295);
+                    return p ? [p] : [];
+                }
+                return [];
+            },
+            note(v, ctx) {
+                if (v.kind === 'i') return 'Numbers 0–4294967295, directly under the device folder';
+                const parts = String(v.id).split('.');
+                const name = (ctx.device && ctx.device.name) || 'device';
+                return 'Browse path: ' + [name].concat(parts.filter(x => x !== '')).join(' / ');
+            },
+            next(v, ctx) {
+                return { key: 'id', value: maxPlusOne(usedNumbers(this, ctx, v, 'id', ['kind']).map(x => x.n), 1) };
+            },
+            // 노드 하나가 Simulation 하나다. 서버가 같은 노드의 두 번째 등록을 막는다(SimulationService.duplicateTagError)
+            duplicate: 'error',
+        },
+
         DB: {
             format: 'an SQL statement with ${policy ID} placeholders',
             parts: () => [],

@@ -31,6 +31,10 @@ public class IOServerInstances {
     @Autowired(required = false)
     private ServerDataListener serverDataBridge;
 
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaRuntime opcUaRuntime;
+
     public void addServerInstance(Device device) {
         IOServer ioServer = servers.get(device.getId());
         if (ioServer != null) {
@@ -42,6 +46,8 @@ public class IOServerInstances {
         }
         ioServer.start();
         servers.put(device.getId(), ioServer);
+        // OPC UA 게이트웨이의 하위 장비면 새 서버에 변경 리스너를 붙인다(SourceTimestamp·이력)
+        if (opcUaRuntime != null) opcUaRuntime.onServerStarted(ioServer);
     }
 
     public void stopServerInstance(int deviceId) {

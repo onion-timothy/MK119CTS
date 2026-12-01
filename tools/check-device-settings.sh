@@ -46,7 +46,17 @@ function run(argv) {
             lines.push('FAIL ' + c.name + '\n  expect ' + JSON.stringify(c.expect) + '\n  got    ' + JSON.stringify(got));
         }
     });
-    lines.push((cases.length - failed) + '/' + cases.length + ' passed');
+    // 게이트웨이 하위 장비(OPC UA 설계 §10.4)
+    const memberCases = JSON.parse(read('src/test/resources/device-settings-cases.json')).memberCases || [];
+    memberCases.forEach(c => {
+        const got = CtsDeviceForm.memberProblem(c.protocol, c.selfId, c.ids, c.devices, c.previous);
+        if (got !== c.expect) {
+            failed++;
+            lines.push('FAIL members: ' + c.name + '\n  expect ' + JSON.stringify(c.expect) + '\n  got    ' + JSON.stringify(got));
+        }
+    });
+    const total = cases.length + memberCases.length;
+    lines.push((total - failed) + '/' + total + ' passed');
     if (failed) throw new Error(lines.join('\n'));
     return lines.join('\n');
 }

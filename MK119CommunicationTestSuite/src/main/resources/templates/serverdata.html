@@ -663,6 +663,8 @@
                     <span class="item"><span class="swatch" style="background:#b2f2bb;box-shadow:inset 0 0 0 2px #2f9e44"></span>Locked</span>
                 </div>
 
+                <!-- OPC UA 게이트웨이의 하위 장비(docs/OPC_UA_SIMULATION_DESIGN.md §9). 하위 값은 각 장비의 Server Data 에서 본다 -->
+                <div id="sdMembers" class="mb-2" style="display:none"></div>
                 <div class="sd-main-layout">
                     <div id="sdContainer" class="sd-main"></div>
                     <aside id="sdInspection" class="sd-inspection">
@@ -1303,6 +1305,8 @@
             p.oids[target] = value;
         } else if (snap.protocol === 'ETHERNET_IP' && p.tags) {
             p.tags[target] = value;
+        } else if (snap.protocol === 'OPC_UA' && p.nodes) {
+            p.nodes[target] = value;
         } else if (snap.protocol === 'GENERIC' && p.fields) {
             p.fields[target] = value;
         } else if (snap.protocol === 'OPC_AGENT' && p.values) {
@@ -2610,6 +2614,7 @@
         },
         SNMP:        sdSingleLayout('oids'),
         ETHERNET_IP: sdSingleLayout('tags'),
+        OPC_UA: sdSingleLayout('nodes'),
         GENERIC:     sdSingleLayout('fields'),
         OPC_AGENT:   sdSingleLayout('values')
     };
@@ -2952,6 +2957,8 @@
             case 'BACNET':      return sdBacnetCards(p, locks);
             case 'SNMP':        return [sdKeyValueCard('oids', 'SNMP OIDs', 'OID', p.oids, locks, reg, sdCompareOid)];
             case 'ETHERNET_IP': return [sdKeyValueCard('tags', 'EtherNet/IP Tags', 'Tag', p.tags, locks, reg, sdCompareText)];
+            // OPC UA 노드: NodeId 와 값. 타입 칸은 CTS 타입 · OPC UA 타입(docs/OPC_UA_SIMULATION_DESIGN.md §9)
+            case 'OPC_UA': return [sdKeyValueCard('nodes', 'OPC UA Nodes', 'Node ID', p.nodes, locks, reg, sdCompareText)];
             case 'GENERIC':     return [sdTxCard('fields', 'Generic Fields', p.fields, locks, reg, null)];
             case 'OPC_AGENT':   return [sdOpcCard(p, locks, reg)];
             default:            return null;
@@ -2959,7 +2966,25 @@
     }
 
     // ── 그리기 ────────────────────────────────────────────────
+    /** 게이트웨이 하위 장비 줄. 이름 · 프로토콜 · 상태 · 노드 수, 이름은 그 장비의 Server Data 로 간다 */
+    function renderMembers(snap) {
+        const members = (snap.payload && snap.payload.members) || [];
+        const $box = $('#sdMembers');
+        if (!members.length) { $box.hide().empty(); return; }
+        const tone = { 'Running': 'bg-green-lt', 'Stopped': 'bg-secondary-lt', 'System error': 'bg-orange-lt', 'Deleted': 'bg-red-lt' };
+        const html = members.map(function (m) {
+            const name = m.name == null ? ('#' + m.id) : String(m.name);
+            const link = m.status === 'Deleted' ? escapeHtml(name)
+                : '<a href="/devices/' + encodeURIComponent(m.id) + '/serverdata">' + escapeHtml(name) + '</a>';
+            return '<span class="badge ' + (tone[m.status] || 'bg-secondary-lt') + ' me-1 mb-1" title="'
+                + escapeHtml(String(m.nodes)) + ' node(s)">' + link + ' · ' + escapeHtml(String(m.protocol || '')) + ' · '
+                + escapeHtml(m.status) + '</span>';
+        }).join('');
+        $box.html('<span class="text-secondary me-2">Member devices</span>' + html).show();
+    }
+
     function renderCards(snap) {
+        renderMembers(snap);
         invalidateCellIndex();
         const $container = $('#sdContainer');
         const cards = sdCardsFor(snap);

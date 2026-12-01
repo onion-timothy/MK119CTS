@@ -36,6 +36,18 @@ public class Simulation implements Cloneable {
      * N < 0: 영구 정지 (DB에 enabled=DISABLED 기록).
      */
     int stopOnControl;
+    /**
+     * OPC UA 노드의 읽기 전용(docs/OPC_UA_SIMULATION_DESIGN.md §8.1). 1 이면 클라이언트 Write 를 Bad_NotWritable 로 거절한다.
+     * 사람 쪽 쓰기(편집기·REST·Test Plan)와 시뮬레이션은 막지 않는다. OPC_UA 가 아닌 장비는 늘 0 이다.
+     * 옛 행은 NULL 이고 0 으로 본다.
+     */
+    @Column(name = "read_only")
+    private Integer readOnly;
+
+    /** 클라이언트 쓰기를 막는 노드인지. NULL 은 0 으로 본다 */
+    public boolean readOnlyNode() {
+        return readOnly != null && readOnly == 1;
+    }
 
     public static final int ENABLED = 1;
     public static final int DISABLED = 0;
@@ -51,6 +63,7 @@ public class Simulation implements Cloneable {
             clone.interval = this.interval;
             clone.enabled = this.enabled;
             clone.stopOnControl = this.stopOnControl;
+            clone.readOnly = this.readOnly;
             return clone;
         } catch (CloneNotSupportedException e) {
             throw new AssertionError();

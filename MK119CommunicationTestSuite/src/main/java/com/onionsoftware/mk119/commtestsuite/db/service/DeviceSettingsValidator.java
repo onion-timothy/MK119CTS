@@ -31,11 +31,22 @@ public final class DeviceSettingsValidator {
         Long min, max;
         String[][] options;
         boolean ipv4;
+        /** 빈 칸을 허용한다. 값이 있을 때만 나머지 규칙을 본다 */
+        boolean optional;
+        /** 값이 맞아야 하는 꼴과 틀렸을 때의 문구 */
+        Pattern match;
+        String matchMessage;
+        /** 이것으로 시작하면 안 된다 */
+        String notPrefix;
+        String notPrefixMessage;
 
         Field(String key, String label) { this.key = key; this.label = label; }
         Field range(long min, long max) { this.min = min; this.max = max; return this; }
         Field options(String[]... o) { this.options = o; return this; }
         Field ipv4() { this.ipv4 = true; return this; }
+        Field optional() { this.optional = true; return this; }
+        Field match(String regex, String message) { this.match = Pattern.compile(regex); this.matchMessage = message; return this; }
+        Field notPrefix(String prefix, String message) { this.notPrefix = prefix; this.notPrefixMessage = message; return this; }
     }
 
     /** 프로토콜 정의를 가리키는 프로토콜 (cts-device-form.js 의 PROTOCOLS[].definition). GENERIC 은 반드시, RCU 는 RS 를 쓸 때만 */
@@ -79,6 +90,16 @@ public final class DeviceSettingsValidator {
                 new Field("implicit_t2o_addr", "T→O address").ipv4(),
                 new Field("implicit_t2o_assy_size", "T→O assembly size").range(0, INT_MAX),
                 new Field("implicit_o2t_assy_size", "O→T assembly size").range(0, INT_MAX)));
+        // docs/OPC_UA_SIMULATION_DESIGN.md §8. 모두 비워도 된다(비우면 기본값)
+        SETTINGS.put("OPC_UA", Arrays.asList(
+                new Field("endpointPath", "Endpoint path").optional()
+                        .match("^/\\S*$", "Endpoint path must start with \"/\" and contain no spaces."),
+                new Field("namespaceUri", "Namespace URI").optional()
+                        .match("^\\S+$", "Namespace URI cannot contain spaces.")
+                        .notPrefix("urn:onionsoftware:cts:server:",
+                                "Namespace URI cannot start with \"urn:onionsoftware:cts:server:\". That name belongs to the server itself."),
+                new Field("maxSessions", "Max sessions").range(1, 1000).optional(),
+                new Field("historySize", "History size").range(0, 10000).optional()));
     }
 
     private static final Pattern WHOLE = Pattern.compile("^-?\\d+$");
@@ -105,6 +126,58 @@ public final class DeviceSettingsValidator {
         return out;
     }
 
+    // ── 게이트웨이 하위 장비 (docs/OPC_UA_SIMULATION_DESIGN.md §10.4) ─────────────
+    // cts-device-form.js 의 memberProblem 과 같은 순서·문구
+
+    /** 하위 장비 후보 하나의 이름·프로토콜 */
+    public static final class MemberInfo {
+        final String name;
+        final String protocol;
+
+        public MemberInfo(String name, String protocol) {
+            this.name = name;
+            this.protocol = protocol;
+        }
+    }
+
+    /**
+     * 하위 장비 목록의 첫 문제. 없으면 null.
+     *
+     * @param protocol 게이트웨이(저장하려는 장비)의 프로토콜
+     * @param selfId   저장하려는 장비의 id. 새 장비면 null
+     * @param ids      하위 장비 id 목록(요청 그대로)
+     * @param devices  지금 있는 장비 id → 이름·프로토콜
+     * @param previous 이미 저장된 하위 장비 id. 그 사이 지워진 장비도 그대로 둘 수 있다(§8.2)
+     */
+    public static String memberProblem(String protocol, Integer selfId, List<?> ids, Map<Integer, MemberInfo> devices,
+                                       Collection<Integer> previous) {
+        if (ids == null || ids.isEmpty()) return null;
+        if (!"OPC_UA".equals(protocol)) return "Only OPC UA devices can have member devices.";
+        Set<Integer> seen = new HashSet<>();
+        for (Object raw : ids) {
+            Integer id = wholeId(raw);
+            MemberInfo info = id == null ? null : devices.get(id);
+            if (id != null && !seen.add(id)) {
+                return "Member device \"" + (info != null ? info.name : "#" + id) + "\" is listed twice.";
+            }
+            if (id != null && id.equals(selfId)) return "A device cannot be a member of itself.";
+            if (info == null) {
+                if (id != null && previous != null && previous.contains(id)) continue;
+                return "Member device " + js(raw) + " does not exist.";
+            }
+            if ("OPC_UA".equals(info.protocol)) return "An OPC UA device cannot be a member of another OPC UA device.";
+            if ("DB".equals(info.protocol)) return "DB devices have no server data and cannot be members.";
+        }
+        return null;
+    }
+
+    private static Integer wholeId(Object raw) {
+        if (raw == null) return null;
+        String t = js(raw).trim();
+        if (!WHOLE.matcher(t).matches() || t.length() > 9) return null;
+        return Integer.valueOf(t);
+    }
+
     /** 비어 있으면 빈 설정, JSON 객체 글자면 풀어서, 그 밖이면 null — batchAddDevices 의 settingsOf */
     private static Map<?, ?> settingsOf(Object raw) {
         if (raw == null || raw.toString().trim().isEmpty()) return Collections.emptyMap();
@@ -123,7 +196,7 @@ public final class DeviceSettingsValidator {
     private static String problemOf(Field f, Object value) {
         String v = value == null ? "" : js(value);
         String t = v.trim();
-        if (t.isEmpty()) return f.label + " cannot be empty.";
+        if (t.isEmpty()) return f.optional ? null : f.label + " cannot be empty.";
         if (f.options != null) {
             for (String[] o : f.options) if (o[0].equals(t)) return null;
             return f.label + " must be " + optionText(f) + ".";
@@ -137,6 +210,8 @@ public final class DeviceSettingsValidator {
             if (!ok) return f.label + " must be a whole number from " + f.min + " to " + f.max + ".";
         }
         if (f.ipv4 && !isIpv4(v)) return f.label + " must be an IPv4 address.";
+        if (f.match != null && !f.match.matcher(t).matches()) return f.matchMessage;
+        if (f.notPrefix != null && t.startsWith(f.notPrefix)) return f.notPrefixMessage;
         return null;
     }
 

@@ -12,7 +12,9 @@ public enum Protocol {
     BACNET(6),
     OPC_AGENT(7),
     DB(8),
-    ETHERNET_IP(9);
+    ETHERNET_IP(9),
+    /** OPC UA 서버(opc.tcp). Simulation target 하나가 Variable 노드 하나다. docs/OPC_UA_SIMULATION_DESIGN.md */
+    OPC_UA(10);
     final private int value;
 
     Protocol(int value) {
@@ -23,5 +25,5 @@ public enum Protocol {
         return this.value;
     }
 
-    public static final List<Protocol> NETTY_PROTOCOLS = Arrays.asList(GENERIC, MODBUS, XGT_PLC, DAEYUN_RCU, SNMP, OPC_AGENT, ETHERNET_IP);
+    public static final List<Protocol> NETTY_PROTOCOLS = Arrays.asList(GENERIC, MODBUS, XGT_PLC, DAEYUN_RCU, SNMP, OPC_AGENT, ETHERNET_IP, OPC_UA);
 }

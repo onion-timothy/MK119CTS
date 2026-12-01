@@ -74,6 +74,13 @@
             if (interval === null) return 'interval must be a number.';
             if (interval < 1) return 'interval must be >= 1.';
 
+            // Read only(docs/OPC_UA_SIMULATION_DESIGN.md §8.1). 서버 SimulationTargetValidator.readOnlyError 와 같은 문구
+            if (!blank(s.readOnly)) {
+                let r = num(s.readOnly);
+                if (r !== 0 && r !== 1) return 'Read only must be 0 or 1.';
+                if (r === 1 && DEVICE_PROTOCOL !== 'OPC_UA') return 'Read only applies to OPC UA devices only.';
+            }
+
             let p = policyOf(s);
             if (blank(p.policy)) return 'Missing policy.';
             if (POLICIES.indexOf(String(p.policy)) < 0) return 'Invalid policy: ' + p.policy;
@@ -239,6 +246,13 @@
                 +     ' value="' + escapeAttr(s.stopOnControl === undefined || s.stopOnControl === null ? 0 : s.stopOnControl) + '">'
                 +     '<small class="form-hint">Seconds to pause after a client write. 0 never pauses, -1 disables the simulation.</small>'
                 +   '</div>'
+                // OPC UA 노드의 읽기 전용(§8.1). 편집기와 같은 칸
+                + (DEVICE_PROTOCOL === 'OPC_UA'
+                    ? '<div class="col-12"><label class="form-check"><input type="checkbox" class="form-check-input" id="d_readonly"'
+                      + (num(s.readOnly) === 1 ? ' checked' : '') + '><span class="form-check-label">Read only</span></label>'
+                      + '<small class="form-hint">OPC UA clients get Bad_NotWritable when they write this node.'
+                      + ' Simulations, Test Plans and the Server Data editor still write it.</small></div>'
+                    : '')
                 // 조각을 고르는 줄(CtsTargetAid) 아래에 target 입력칸을 붙인다. 둘 다 고칠 수 있고 서로 맞춘다
                 +   '<div class="col-12">'
                 +     '<label class="form-label" for="d_target">Target</label>'
@@ -449,6 +463,7 @@
             s.enabled = parseInt($('#d_enabled').val(), 10);
             s.interval = numberField('#d_interval');
             s.stopOnControl = numberField('#d_stop');
+            if (DEVICE_PROTOCOL === 'OPC_UA') s.readOnly = $('#d_readonly').prop('checked') ? 1 : 0;
             if (!s.policies || s.policies.length === 0) s.policies = [{}];
             let p = s.policies[0];
             p.policy = $('#d_policy').val();
@@ -543,6 +558,8 @@
                 enabled: r.enabled,
                 // stopOnControl 은 Simulation 의 최상위 필드다 (기존 템플릿은 policies 안에 넣어 유실됐다)
                 stopOnControl: r.stopOnControl,
+                // 엑셀 열 read_only(비우면 0). OPC UA 장비에만 뜻이 있다
+                readOnly: r.read_only,
                 policies: [p]
             };
         }

@@ -36,6 +36,21 @@ class DeviceSettingsValidatorTest {
             tests.add(DynamicTest.dynamicTest(name, () ->
                     assertEquals(expect, DeviceSettingsValidator.problems(protocol, cs), name)));
         }
+        // 게이트웨이 하위 장비(OPC UA 설계 §10.4)
+        for (JsonNode c : root.get("memberCases")) {
+            String name = "members: " + c.get("name").asText();
+            String protocol = c.get("protocol").asText();
+            Integer selfId = c.get("selfId").isNull() ? null : c.get("selfId").asInt();
+            List<?> ids = mapper.convertValue(c.get("ids"), List.class);
+            java.util.Map<Integer, DeviceSettingsValidator.MemberInfo> devices = new java.util.HashMap<>();
+            c.get("devices").fields().forEachRemaining(e -> devices.put(Integer.valueOf(e.getKey()),
+                    new DeviceSettingsValidator.MemberInfo(e.getValue().get("name").asText(), e.getValue().get("protocol").asText())));
+            List<Integer> previous = new ArrayList<>();
+            c.get("previous").forEach(e -> previous.add(e.asInt()));
+            String expect = c.get("expect").isNull() ? null : c.get("expect").asText();
+            tests.add(DynamicTest.dynamicTest(name, () -> assertEquals(expect,
+                    DeviceSettingsValidator.memberProblem(protocol, selfId, ids, devices, previous), name)));
+        }
         return tests.stream();
     }
 }

@@ -371,8 +371,9 @@ public class IOServer extends Thread {
     /**
      * 서버 포트를 임시로 언바인드한다. 기존 연결도 모두 종료한다.
      * 클라이언트는 Connection Refused를 받게 된다.
+     * 전송 계층이 다른 장비(OPC UA)는 재정의한다.
      */
-    private void unbindPort() {
+    protected void unbindPort() {
         // 기존 연결 모두 종료
         for (ChannelInboundHandlerAdapter handler : handlers) {
             if (handler instanceof MkHandler) {
@@ -395,8 +396,9 @@ public class IOServer extends Thread {
 
     /**
      * 서버 포트를 재바인드한다. DISCONNECT 에러가 해제된 후 호출된다.
+     * 전송 계층이 다른 장비(OPC UA)는 재정의한다.
      */
-    private void rebindPort() {
+    protected void rebindPort() {
         try {
             bindServer();
             LoggerFactory.getLogger("io").info("Port rebound for device {}({}) - DISCONNECT error resolved.", device.getName(), device.getId());
@@ -429,7 +431,7 @@ public class IOServer extends Thread {
         return channel != null && channel.isActive();
     }
 
-    private static String describe(Exception e) {
+    protected static String describe(Exception e) {
         String message = e.getMessage();
         return message == null || message.isEmpty() ? e.getClass().getSimpleName() : message;
     }

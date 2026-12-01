@@ -7,6 +7,7 @@ import com.onionsoftware.mk119.commtestsuite.enums.Protocol;
 import com.onionsoftware.mk119.commtestsuite.io.netty.IOServer;
 import com.onionsoftware.mk119.commtestsuite.io.netty.IOServerInstances;
 import com.onionsoftware.mk119.commtestsuite.io.netty.serverData.ServerData;
+import com.onionsoftware.mk119.commtestsuite.io.netty.serverData.ServerDataCells;
 import com.onionsoftware.mk119.commtestsuite.io.netty.serverData.ServerDataChangeSource;
 import com.onionsoftware.mk119.commtestsuite.io.netty.serverData.ServerDataValueRules;
 import com.onionsoftware.mk119.commtestsuite.io.netty.serverData.EthernetIPData;
@@ -155,6 +156,25 @@ public class ServerDataWriteService {
                         + "). The request would write " + (asked == null ? dt : asked) + ".");
             }
             if (dt == null) dt = tagType;
+        }
+        // OPC UA 도 노드 하나가 타입 하나다(docs/OPC_UA_SIMULATION_DESIGN.md §6.4·§10.1). 등록된 노드에만, 노드 타입으로만 쓴다
+        if (writeDevice != null && writeDevice.getProtocol() == Protocol.OPC_UA
+                && sd instanceof com.onionsoftware.mk119.commtestsuite.io.netty.serverData.OpcUaData) {
+            com.onionsoftware.mk119.commtestsuite.io.netty.serverData.OpcUaData ua =
+                    (com.onionsoftware.mk119.commtestsuite.io.netty.serverData.OpcUaData) sd;
+            String node = ServerDataCells.canonical(Protocol.OPC_UA, target);
+            if (sd.simulationFor(node) == null) {
+                return Result.fail(HttpStatus.NOT_IMPLEMENTED, "No node \"" + node
+                        + "\". A simulation with that node id must exist on this device.");
+            }
+            DataType nodeType = ua.dataTypeOf(node);
+            if (dt != null && nodeType != null && dt != nodeType) {
+                return Result.fail(HttpStatus.BAD_REQUEST, "Node \"" + node + "\" is "
+                        + com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaTypes.kindOf(nodeType, Protocol.OPC_UA, node).uaName()
+                        + " (" + nodeType + "). The request would write " + dt + ".");
+            }
+            if (dt == null) dt = nodeType;
+            target = node;
         }
         // 타입에 맞지 않는 값은 거절한다. 쓰기 경로는 그런 값을 조용히 잘라 쓰거나(소수, 범위 초과)
         // 아무것도 하지 않은 채 성공으로 끝냈다(dataType 없는 Modbus 레지스터).

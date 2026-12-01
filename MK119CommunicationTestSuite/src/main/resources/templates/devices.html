@@ -250,7 +250,8 @@
                 obj.protocol !== 'BACNET'
                 && obj.protocol !== 'OPC_AGENT'
                 && obj.protocol !== 'DB'
-                && obj.protocol !== 'ETHERNET_IP') {
+                && obj.protocol !== 'ETHERNET_IP'
+                && obj.protocol !== 'OPC_UA') {
                 return 'Invalid protocol.'
             }
             return '';
@@ -462,6 +463,26 @@
         const CASCADE_WARNING =
             'Their value simulations, error simulations, and test plan actions will be deleted too.';
 
+        /**
+         * 지울 장비 중 OPC UA 게이트웨이의 하위 장비가 있으면 확인 창에 덧붙일 글(docs/OPC_UA_SIMULATION_DESIGN.md §9).
+         * 게이트웨이의 행은 남고 그 노드가 Bad_ConfigurationError 를 낸다. 못 물어봐도 확인은 받는다.
+         */
+        function gatewayNotice(devices) {
+            const asks = devices.map(d => $.getJSON('/api/devices/' + d.id + '/gateways')
+                .then(list => ({ d: d, list: list || [] }), () => $.Deferred().resolve({ d: d, list: [] })));
+            return $.when.apply($, asks).then(function () {
+                const lines = [];
+                for (let i = 0; i < arguments.length; i++) {
+                    const r = arguments[i];
+                    if (r && r.list.length) {
+                        lines.push((devices.length > 1 ? r.d.name + ': ' : '') + 'This device is a member of gateway '
+                            + r.list.join(', ') + '. Its nodes there will report Bad_ConfigurationError.');
+                    }
+                }
+                return lines.length ? '\n\n' + lines.join('\n') : '';
+            });
+        }
+
         /** Action 이 하나도 안 남아 통째로 사라진 Test Plan 을 알린다. 없으면 아무 말도 하지 않는다. */
         function notifyDroppedPlans(names) {
             if (!names || names.length === 0) return;
@@ -475,8 +496,12 @@
                 alert('No devices selected.');
                 return;
             }
-            if (!confirm('Delete ' + rows.length + ' device(s)?\n\n' + CASCADE_WARNING)) return;
+            gatewayNotice(rows.map(r => r.getData())).then(function (notice) {
+                if (confirm('Delete ' + rows.length + ' device(s)?\n\n' + CASCADE_WARNING + notice)) deleteDevicesNow(rows);
+            });
+        }
 
+        function deleteDevicesNow(rows) {
             let ids = rows.map(function (r) { return r.getData().id; });
             let groupId = tree.selected().split("_")[1];
             let failures = [];
@@ -574,7 +599,8 @@
                     label: "<i class='fas fa-trash'></i> Delete device",
                     action: function (e, row) {
                         let d = row.getData();
-                        if (!confirm("Delete device '" + d.name + "'?\n\n" + CASCADE_WARNING)) return;
+                        gatewayNotice([d]).then(function (notice) {
+                        if (!confirm("Delete device '" + d.name + "'?\n\n" + CASCADE_WARNING + notice)) return;
                         $.ajax({
                             url: '/api/device/deleteDevice/' + d.id,
                             type: 'DELETE',
@@ -587,6 +613,7 @@
                             error: function (request) {
                                 alert(request.status + request.responseText);
                             }
+                        });
                         });
                     }
                 },

@@ -381,6 +381,412 @@
         "aiCount": 4
       },
       "expect": []
+    },
+    {
+      "name": "opc ua all blank is fine (defaults)",
+      "protocol": "OPC_UA",
+      "cs": {},
+      "expect": []
+    },
+    {
+      "name": "opc ua ok",
+      "protocol": "OPC_UA",
+      "cs": {
+        "endpointPath": "/cts",
+        "namespaceUri": "urn:plant:boiler",
+        "maxSessions": "10",
+        "historySize": 0
+      },
+      "expect": []
+    },
+    {
+      "name": "opc ua bad path, spaced uri, ranges",
+      "protocol": "OPC_UA",
+      "cs": {
+        "endpointPath": "cts",
+        "namespaceUri": "urn:a b",
+        "maxSessions": 0,
+        "historySize": "10001"
+      },
+      "expect": [
+        "Endpoint path must start with \"/\" and contain no spaces.",
+        "Namespace URI cannot contain spaces.",
+        "Max sessions must be a whole number from 1 to 1000.",
+        "History size must be a whole number from 0 to 10000."
+      ]
+    },
+    {
+      "name": "opc ua path with space, server uri, decimal sessions",
+      "protocol": "OPC_UA",
+      "cs": {
+        "endpointPath": "/my path",
+        "namespaceUri": "urn:onionsoftware:cts:server:GW-1",
+        "maxSessions": "1.5"
+      },
+      "expect": [
+        "Endpoint path must start with \"/\" and contain no spaces.",
+        "Namespace URI cannot start with \"urn:onionsoftware:cts:server:\". That name belongs to the server itself.",
+        "Max sessions must be a whole number from 1 to 1000."
+      ]
+    }
+  ],
+  "_aboutMembers": "게이트웨이 하위 장비 검사(OPC UA 설계 §10.4). devices 는 지금 있는 장비, previous 는 이미 저장된 하위 장비 id. expect 는 첫 문제(없으면 null).",
+  "memberCases": [
+    {
+      "name": "no members is fine",
+      "protocol": "MODBUS",
+      "selfId": 1,
+      "ids": [],
+      "devices": {
+        "10": {
+          "name": "Modbus-1",
+          "protocol": "MODBUS"
+        },
+        "11": {
+          "name": "BACnet-3",
+          "protocol": "BACNET"
+        },
+        "12": {
+          "name": "GW-2",
+          "protocol": "OPC_UA"
+        },
+        "13": {
+          "name": "Plant DB",
+          "protocol": "DB"
+        },
+        "20": {
+          "name": "GW-1",
+          "protocol": "OPC_UA"
+        }
+      },
+      "previous": [],
+      "expect": null
+    },
+    {
+      "name": "members only on OPC UA",
+      "protocol": "MODBUS",
+      "selfId": 1,
+      "ids": [
+        10
+      ],
+      "devices": {
+        "10": {
+          "name": "Modbus-1",
+          "protocol": "MODBUS"
+        },
+        "11": {
+          "name": "BACnet-3",
+          "protocol": "BACNET"
+        },
+        "12": {
+          "name": "GW-2",
+          "protocol": "OPC_UA"
+        },
+        "13": {
+          "name": "Plant DB",
+          "protocol": "DB"
+        },
+        "20": {
+          "name": "GW-1",
+          "protocol": "OPC_UA"
+        }
+      },
+      "previous": [],
+      "expect": "Only OPC UA devices can have member devices."
+    },
+    {
+      "name": "gateway ok",
+      "protocol": "OPC_UA",
+      "selfId": 20,
+      "ids": [
+        10,
+        11
+      ],
+      "devices": {
+        "10": {
+          "name": "Modbus-1",
+          "protocol": "MODBUS"
+        },
+        "11": {
+          "name": "BACnet-3",
+          "protocol": "BACNET"
+        },
+        "12": {
+          "name": "GW-2",
+          "protocol": "OPC_UA"
+        },
+        "13": {
+          "name": "Plant DB",
+          "protocol": "DB"
+        },
+        "20": {
+          "name": "GW-1",
+          "protocol": "OPC_UA"
+        }
+      },
+      "previous": [],
+      "expect": null
+    },
+    {
+      "name": "new gateway ok (no id yet)",
+      "protocol": "OPC_UA",
+      "selfId": null,
+      "ids": [
+        "10"
+      ],
+      "devices": {
+        "10": {
+          "name": "Modbus-1",
+          "protocol": "MODBUS"
+        },
+        "11": {
+          "name": "BACnet-3",
+          "protocol": "BACNET"
+        },
+        "12": {
+          "name": "GW-2",
+          "protocol": "OPC_UA"
+        },
+        "13": {
+          "name": "Plant DB",
+          "protocol": "DB"
+        },
+        "20": {
+          "name": "GW-1",
+          "protocol": "OPC_UA"
+        }
+      },
+      "previous": [],
+      "expect": null
+    },
+    {
+      "name": "listed twice",
+      "protocol": "OPC_UA",
+      "selfId": 20,
+      "ids": [
+        10,
+        11,
+        10
+      ],
+      "devices": {
+        "10": {
+          "name": "Modbus-1",
+          "protocol": "MODBUS"
+        },
+        "11": {
+          "name": "BACnet-3",
+          "protocol": "BACNET"
+        },
+        "12": {
+          "name": "GW-2",
+          "protocol": "OPC_UA"
+        },
+        "13": {
+          "name": "Plant DB",
+          "protocol": "DB"
+        },
+        "20": {
+          "name": "GW-1",
+          "protocol": "OPC_UA"
+        }
+      },
+      "previous": [],
+      "expect": "Member device \"Modbus-1\" is listed twice."
+    },
+    {
+      "name": "itself",
+      "protocol": "OPC_UA",
+      "selfId": 20,
+      "ids": [
+        20
+      ],
+      "devices": {
+        "10": {
+          "name": "Modbus-1",
+          "protocol": "MODBUS"
+        },
+        "11": {
+          "name": "BACnet-3",
+          "protocol": "BACNET"
+        },
+        "12": {
+          "name": "GW-2",
+          "protocol": "OPC_UA"
+        },
+        "13": {
+          "name": "Plant DB",
+          "protocol": "DB"
+        },
+        "20": {
+          "name": "GW-1",
+          "protocol": "OPC_UA"
+        }
+      },
+      "previous": [],
+      "expect": "A device cannot be a member of itself."
+    },
+    {
+      "name": "new id that does not exist",
+      "protocol": "OPC_UA",
+      "selfId": 20,
+      "ids": [
+        99
+      ],
+      "devices": {
+        "10": {
+          "name": "Modbus-1",
+          "protocol": "MODBUS"
+        },
+        "11": {
+          "name": "BACnet-3",
+          "protocol": "BACNET"
+        },
+        "12": {
+          "name": "GW-2",
+          "protocol": "OPC_UA"
+        },
+        "13": {
+          "name": "Plant DB",
+          "protocol": "DB"
+        },
+        "20": {
+          "name": "GW-1",
+          "protocol": "OPC_UA"
+        }
+      },
+      "previous": [],
+      "expect": "Member device 99 does not exist."
+    },
+    {
+      "name": "deleted member kept from before",
+      "protocol": "OPC_UA",
+      "selfId": 20,
+      "ids": [
+        99,
+        10
+      ],
+      "devices": {
+        "10": {
+          "name": "Modbus-1",
+          "protocol": "MODBUS"
+        },
+        "11": {
+          "name": "BACnet-3",
+          "protocol": "BACNET"
+        },
+        "12": {
+          "name": "GW-2",
+          "protocol": "OPC_UA"
+        },
+        "13": {
+          "name": "Plant DB",
+          "protocol": "DB"
+        },
+        "20": {
+          "name": "GW-1",
+          "protocol": "OPC_UA"
+        }
+      },
+      "previous": [
+        99
+      ],
+      "expect": null
+    },
+    {
+      "name": "another OPC UA device",
+      "protocol": "OPC_UA",
+      "selfId": 20,
+      "ids": [
+        12
+      ],
+      "devices": {
+        "10": {
+          "name": "Modbus-1",
+          "protocol": "MODBUS"
+        },
+        "11": {
+          "name": "BACnet-3",
+          "protocol": "BACNET"
+        },
+        "12": {
+          "name": "GW-2",
+          "protocol": "OPC_UA"
+        },
+        "13": {
+          "name": "Plant DB",
+          "protocol": "DB"
+        },
+        "20": {
+          "name": "GW-1",
+          "protocol": "OPC_UA"
+        }
+      },
+      "previous": [],
+      "expect": "An OPC UA device cannot be a member of another OPC UA device."
+    },
+    {
+      "name": "DB device",
+      "protocol": "OPC_UA",
+      "selfId": 20,
+      "ids": [
+        13
+      ],
+      "devices": {
+        "10": {
+          "name": "Modbus-1",
+          "protocol": "MODBUS"
+        },
+        "11": {
+          "name": "BACnet-3",
+          "protocol": "BACNET"
+        },
+        "12": {
+          "name": "GW-2",
+          "protocol": "OPC_UA"
+        },
+        "13": {
+          "name": "Plant DB",
+          "protocol": "DB"
+        },
+        "20": {
+          "name": "GW-1",
+          "protocol": "OPC_UA"
+        }
+      },
+      "previous": [],
+      "expect": "DB devices have no server data and cannot be members."
+    },
+    {
+      "name": "not a number",
+      "protocol": "OPC_UA",
+      "selfId": 20,
+      "ids": [
+        "abc"
+      ],
+      "devices": {
+        "10": {
+          "name": "Modbus-1",
+          "protocol": "MODBUS"
+        },
+        "11": {
+          "name": "BACnet-3",
+          "protocol": "BACNET"
+        },
+        "12": {
+          "name": "GW-2",
+          "protocol": "OPC_UA"
+        },
+        "13": {
+          "name": "Plant DB",
+          "protocol": "DB"
+        },
+        "20": {
+          "name": "GW-1",
+          "protocol": "OPC_UA"
+        }
+      },
+      "previous": [],
+      "expect": "Member device abc does not exist."
     }
   ]
 }

@@ -54,6 +54,11 @@ public class SimulationService {
     @org.springframework.context.annotation.Lazy
     private ErrorService errorService;
 
+    /** 게이트웨이 노드 갱신(OPC UA 설계 §6.5). OpcUaRuntime → SimulationService 순환이라 lazy */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaRuntime opcUaRuntime;
+
     /** Key: "deviceId_interval" (예: "5_3") */
     private final Map<String, GroupedSimulationJob> groupedJobs = new HashMap<>();
     /** Key: "deviceId_interval" */
@@ -223,6 +228,8 @@ public class SimulationService {
                 serverData.indexSimulations(selectSimulationsByDeviceId(deviceId));
             }
         });
+        // 이 장비를 하위 장비로 둔 OPC UA 게이트웨이의 노드도 맞춘다. 장비가 꺼져 있어도 노드는 있다(OPC UA 설계 §6.5)
+        if (opcUaRuntime != null) opcUaRuntime.onDeviceChanged(deviceId);
     }
 
     public void updateSimulation(Simulation simulation) {
@@ -322,7 +329,10 @@ public class SimulationService {
      */
     public static boolean normalizeAddress(Simulation simulation, Device device) {
         if (simulation == null || device == null || simulation.getTarget() == null) return false;
-        String after = ServerDataCells.normalizeAddress(device.getProtocol(), simulation.getTarget());
+        // OPC UA 는 NodeId 표기를 맞춘다(s=A → ns=2;s=A, docs/OPC_UA_SIMULATION_DESIGN.md §4.3)
+        String after = device.getProtocol() == Protocol.OPC_UA
+                ? ServerDataCells.canonical(Protocol.OPC_UA, simulation.getTarget())
+                : ServerDataCells.normalizeAddress(device.getProtocol(), simulation.getTarget());
         if (after.equals(simulation.getTarget())) return false;
         simulation.setTarget(after);
         return true;
@@ -379,13 +389,18 @@ public class SimulationService {
      * @return 이미 있으면 오류 메시지, 아니면 null
      */
     public String duplicateTagError(Simulation simulation, Device device) {
-        if (simulation == null || device == null || device.getProtocol() != Protocol.ETHERNET_IP) return null;
-        String tag = EthernetIPTypes.tagOf(simulation.getTarget());
+        if (simulation == null || device == null || !ServerDataCells.SINGLE_TYPE_TARGETS.contains(device.getProtocol())) return null;
+        Protocol p = device.getProtocol();
+        String tag = ServerDataCells.canonical(p, simulation.getTarget());
         for (Simulation other : selectSimulationsByDeviceId(device.getId())) {
             if (simulation.getId() != null && simulation.getId().equals(other.getId())) continue;
-            if (tag != null && tag.equals(EthernetIPTypes.tagOf(other.getTarget()))) {
-                return "Tag \"" + tag + "\" is already used by simulation \"" + other.getName()
-                        + "\" on this device. A tag has one data type, so it can be registered once.";
+            if (tag != null && tag.equals(ServerDataCells.canonical(p, other.getTarget()))) {
+                // OPC UA 노드도 노드 하나가 타입 하나다(docs/OPC_UA_SIMULATION_DESIGN.md §10.1)
+                return p == Protocol.OPC_UA
+                        ? "Node \"" + tag + "\" is already used by simulation \"" + other.getName()
+                                + "\" on this device. A node has one data type, so it can be registered once."
+                        : "Tag \"" + tag + "\" is already used by simulation \"" + other.getName()
+                                + "\" on this device. A tag has one data type, so it can be registered once.";
             }
         }
         return null;

@@ -188,9 +188,67 @@ public class ApiController {
     @RequestMapping(value = "/device/addDevice", method = RequestMethod.PUT)
     public ResponseEntity<?> renameGroup(@RequestBody Device device) {
         String error = commSettingsError(device);
+        if (error == null) error = memberError(device);
         if (error != null) return ResponseEntity.badRequest().body(error);
         deviceService.insertDevice(device);
         return ResponseEntity.ok(device);
+    }
+
+    /**
+     * OPC UA 게이트웨이의 하위 장비 검사(docs/OPC_UA_SIMULATION_DESIGN.md §10.4). 목록 규칙은 편집기(cts-device-form.js)와 같고,
+     * 이름 충돌(게이트웨이 자신의 노드가 "하위 장비 이름." 으로 시작)은 Simulation 을 알아야 하므로 서버만 본다.
+     */
+    private String memberError(Device device) {
+        List<Integer> ids = device.getMemberIds();
+        if (ids == null || ids.isEmpty()) return null;
+        Map<Integer, DeviceSettingsValidator.MemberInfo> devices = new HashMap<>();
+        Map<Integer, String> names = new HashMap<>();
+        for (Device d : deviceService.selectDevices()) {
+            devices.put(d.getId(), new DeviceSettingsValidator.MemberInfo(d.getName(),
+                    d.getProtocol() == null ? null : d.getProtocol().name()));
+            names.put(d.getId(), d.getName());
+        }
+        List<Integer> previous = device.getId() == null ? Collections.emptyList() : deviceService.gatewayMemberIds(device.getId());
+        String protocol = device.getProtocol() == null ? null : device.getProtocol().name();
+        String problem = DeviceSettingsValidator.memberProblem(protocol, device.getId(), ids, devices, previous);
+        if (problem != null || device.getId() == null) return problem;
+        for (Simulation sim : simulationService.selectSimulationsByDeviceId(device.getId())) {
+            String collision = SimulationTargetValidator.memberCollision(sim.getTarget(), ids, names);
+            if (collision != null) return collision;
+        }
+        return null;
+    }
+
+    /** 게이트웨이의 하위 장비. 지워진 장비는 exists=false 로 낸다(편집기가 "Missing device #12" 로 보인다) */
+    @RequestMapping(value = "/devices/{id}/members", method = RequestMethod.GET)
+    public List<Map<String, Object>> gatewayMembers(@PathVariable Integer id) {
+        Map<Integer, Device> byId = new HashMap<>();
+        for (Device d : deviceService.selectDevices()) byId.put(d.getId(), d);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Integer m : deviceService.gatewayMemberIds(id)) {
+            Device d = byId.get(m);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", m);
+            row.put("name", d == null ? null : d.getName());
+            row.put("protocol", d == null || d.getProtocol() == null ? null : d.getProtocol().name());
+            row.put("enabled", d != null && d.isDeviceEnabled());
+            row.put("exists", d != null);
+            out.add(row);
+        }
+        return out;
+    }
+
+    /** 이 장비를 하위 장비로 둔 게이트웨이 이름. 장비 삭제 확인 창이 알린다(§9) */
+    @RequestMapping(value = "/devices/{id}/gateways", method = RequestMethod.GET)
+    public List<String> gatewaysOfMember(@PathVariable Integer id) {
+        Map<Integer, Device> byId = new HashMap<>();
+        for (Device d : deviceService.selectDevices()) byId.put(d.getId(), d);
+        List<String> out = new ArrayList<>();
+        for (Integer g : deviceService.gatewaysOfMember(id)) {
+            Device d = byId.get(g);
+            if (d != null) out.add(d.getName());
+        }
+        return out;
     }
 
     /**
@@ -240,6 +298,7 @@ public class ApiController {
         for (Map<String, Object> d : devices) {
             Map<String, Object> row = new LinkedHashMap<>(d);
             String error = validateDeviceRow(d, existingNames, seenNames, existingEndpoints, seenEndpoints);
+            if (error == null) error = batchMemberError(d, registered);
             row.put("error", error);
             devicesOut.add(row);
             if (error == null) {
@@ -313,6 +372,7 @@ public class ApiController {
             }
             try {
                 Device device = buildDeviceFromMap(dm, group);
+                device.setMemberIds(batchMemberIds(dm, deviceService.selectDevices(), null));
                 deviceService.insertDevice(device);
                 nameToId.put(device.getName(), device.getId());
                 nameToDevice.put(device.getName(), device);
@@ -584,7 +644,7 @@ public class ApiController {
     private static final Map<String, Set<String>> TRANSPORT_PROTOCOLS;
     static {
         Map<String, Set<String>> m = new HashMap<>();
-        m.put("TCP", new HashSet<>(Arrays.asList("GENERIC", "MODBUS", "XGT_PLC", "DAEYUN_RCU", "DB", "ETHERNET_IP")));
+        m.put("TCP", new HashSet<>(Arrays.asList("GENERIC", "MODBUS", "XGT_PLC", "DAEYUN_RCU", "DB", "ETHERNET_IP", "OPC_UA")));
         m.put("UDP", new HashSet<>(Arrays.asList("GENERIC", "MODBUS", "XGT_PLC", "SNMP", "BACNET", "OPC_AGENT", "DB")));
         TRANSPORT_PROTOCOLS = Collections.unmodifiableMap(m);
     }
@@ -708,6 +768,42 @@ public class ApiController {
     }
 
     @SuppressWarnings("unchecked")
+    /**
+     * 일괄 등록의 members 열(장비 이름을 쉼표로). 이미 등록된 장비만 고른다. 이름을 id 로 바꾼 뒤 편집기와 같은 규칙을 탄다
+     * (OPC UA 설계 §10.4). batchAddDevices.html 의 validateMembers 와 같은 순서·문구다.
+     */
+    private static String batchMemberError(Map<String, Object> row, List<Device> registered) {
+        List<String> missing = new ArrayList<>();
+        List<Integer> ids = batchMemberIds(row, registered, missing);
+        if (!missing.isEmpty()) return "Member device \"" + missing.get(0) + "\" does not exist.";
+        if (ids == null || ids.isEmpty()) return null;
+        Map<Integer, DeviceSettingsValidator.MemberInfo> info = new HashMap<>();
+        for (Device d : registered) {
+            info.put(d.getId(), new DeviceSettingsValidator.MemberInfo(d.getName(), d.getProtocol() == null ? null : d.getProtocol().name()));
+        }
+        return DeviceSettingsValidator.memberProblem(asString(row.get("protocol")), null, ids, info, Collections.emptyList());
+    }
+
+    /** members 열을 id 목록으로. 비어 있으면 null(하위 장비를 건드리지 않는다). 없는 이름은 missing 에 모은다 */
+    private static List<Integer> batchMemberIds(Map<String, Object> row, List<Device> registered, List<String> missing) {
+        String raw = asString(row.get("members"));
+        if (raw == null || raw.trim().isEmpty()) return null;
+        Map<String, Integer> byName = new HashMap<>();
+        for (Device d : registered) byName.put(d.getName(), d.getId());
+        List<Integer> ids = new ArrayList<>();
+        for (String name : raw.split(",")) {
+            String n = name.trim();
+            if (n.isEmpty()) continue;
+            Integer id = byName.get(n);
+            if (id == null) {
+                if (missing != null) missing.add(n);
+                continue;
+            }
+            ids.add(id);
+        }
+        return ids;
+    }
+
     private Device buildDeviceFromMap(Map<String, Object> m, Group group) {
         Device d = new Device();
         d.setName(asString(m.get("name")));
@@ -774,6 +870,7 @@ public class ApiController {
     @RequestMapping(value = "/device/updateDevice", method = RequestMethod.POST)
     public ResponseEntity<?> updateDevice(@RequestBody Device device) {
         String error = commSettingsError(device);
+        if (error == null) error = memberError(device);
         if (error != null) return ResponseEntity.badRequest().body(error);
         deviceService.updateDevice(device);
         return ResponseEntity.ok(device);

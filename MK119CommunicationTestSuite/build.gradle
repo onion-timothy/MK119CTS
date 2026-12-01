@@ -49,6 +49,11 @@ dependencies {
     implementation group: 'org.bgee.log4jdbc-log4j2', name: 'log4jdbc-log4j2-jdbc4.1', version: '1.16'
     implementation group: 'com.google.guava', name: 'guava', version: '32.0.1-jre'
     implementation group: 'org.apache.commons', name: 'commons-collections4', version: '4.4'
+    // OPC UA 서버 스택(docs/OPC_UA_SIMULATION_DESIGN.md §2.3·§2.4). Netty 는 위 4.1.141 을 같이 쓰고 Guava 는 안에 숨겨 들고 있다.
+    // slf4j 2 로 빌드됐지만 Boot 2.7 의 1.7 로 내려간다 — NonceUtil 스레드가 한 번 오류를 내는 것 말고는 영향이 없다(§2.4)
+    implementation 'org.eclipse.milo:milo-sdk-server:1.1.8'
+    // 통합 시험의 OPC UA 클라이언트(§12.2)
+    testImplementation 'org.eclipse.milo:milo-sdk-client:1.1.8'
 
     annotationProcessor 'org.projectlombok:lombok:1.18.28'
     implementation files('lib/ireasoningsnmp.jar')

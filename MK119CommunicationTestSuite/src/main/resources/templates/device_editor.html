@@ -3,6 +3,7 @@
 <head>
     <th:block th:replace="~{fragments/tabler :: assets}"></th:block>
     <th:block th:replace="~{fragments/tabler :: tree-assets}"></th:block>
+    <th:block th:replace="~{fragments/tabler :: select-assets}"></th:block>
     <title>MK119 CTS — Device</title>
     <link rel="stylesheet" href="/css/cts-tabler.css">
     <link rel="stylesheet" href="/css/cts-device-form.css">
@@ -173,6 +174,8 @@
             $('#proto-title').text(info.text + ' settings');
             $('#proto-note').text(info.note || '');
 
+            $('#ua-members-group').toggle(p === 'OPC_UA');
+
             $('.ed-body').toggleClass('has-definition', !!info.definition);
             $('#definition-card').toggle(!!info.definition);
             if (info.definition) definition.setProtocol(p);
@@ -275,6 +278,54 @@
             CtsDeviceForm.fill(p, cs);
         }
 
+        // ── 게이트웨이 하위 장비 ─────────────────────────────────────
+
+        let previousMembers = [];      // 저장된 하위 장비 id. 그 사이 지워진 장비도 그대로 둘 수 있다
+        let missingMembers = [];       // 저장돼 있지만 지금은 없는 장비 id
+
+        /** 고를 수 있는 장비 { id: {name, protocol} } — 지금 있는 장비 전부(자기 자신·OPC UA·DB 도 넣어 둔다. 검사가 막는다) */
+        function memberCandidates() {
+            const out = {};
+            (registered || []).forEach(d => { out[d.id] = { name: d.name, protocol: d.protocol }; });
+            return out;
+        }
+
+        function memberSelection() {
+            const el = document.getElementById('ua-members');
+            return Array.from(el.selectedOptions).map(o => parseInt(o.value, 10));
+        }
+
+        /** 선택지: 하위 장비가 될 수 있는 장비 이름순 + 지워진 하위 장비("Missing device #12") */
+        function renderMembers() {
+            const el = document.getElementById('ua-members');
+            if (el.tomselect) el.tomselect.destroy();
+            const chosen = previousMembers.map(String);
+            el.innerHTML = '';
+            (registered || []).filter(d => (!device || d.id !== device.id) && d.protocol !== 'OPC_UA' && d.protocol !== 'DB')
+                .sort((a, b) => String(a.name).localeCompare(String(b.name)))
+                .forEach(d => {
+                    const o = new Option(d.name + ' · ' + ((PROTOCOLS[d.protocol] || {}).text || d.protocol), d.id);
+                    o.selected = chosen.indexOf(String(d.id)) >= 0;
+                    el.append(o);
+                });
+            missingMembers.forEach(id => {
+                const o = new Option('Missing device #' + id, id);
+                o.selected = true;
+                el.append(o);
+            });
+            CtsSelect.mount(el, { plugins: ['remove_button', 'dropdown_input'], maxItems: null, closeAfterSelect: false });
+        }
+
+        function loadMembers() {
+            const ready = $.Deferred();
+            if (!device || device.protocol !== 'OPC_UA') return ready.resolve().promise();
+            $.getJSON('/api/devices/' + device.id + '/members').done(function (rows) {
+                previousMembers = rows.map(r => r.id);
+                missingMembers = rows.filter(r => !r.exists).map(r => r.id);
+            }).always(() => ready.resolve());
+            return ready.promise();
+        }
+
         function backTo(group) {
             location.href = '/devices?group=' + (group || 1);
         }
@@ -323,6 +374,14 @@
                 Object.assign(cs, definition.read());
             }
             dev.communicationSettings = cs;
+
+            // 게이트웨이의 하위 장비. 서버 DeviceSettingsValidator.memberProblem 과 같은 규칙이다
+            if (p === 'OPC_UA') {
+                const ids = memberSelection();
+                const bad = CtsDeviceForm.memberProblem(p, device ? device.id : null, ids, memberCandidates(), previousMembers);
+                if (bad) return complain(bad, '#ua-members');
+                dev.memberIds = ids;
+            }
 
             // 단건 저장은 서버가 엔드포인트 겹침을 보지 않는다(일괄 등록만 막는다). 열리지 않을 장비가 되므로 여기서 묻는다
             const ep = currentEndpoint();
@@ -396,10 +455,11 @@
             mountGroupTree();
             loadGroupPaths();
             // 겹침 검사용. 못 받아 와도 입력은 멀쩡해야 하고, 저장 때 서버가 이름 중복을 다시 막는다
-            $.getJSON('/api/device/devices').done(function (list) {
+            const devicesLoaded = $.getJSON('/api/device/devices').done(function (list) {
                 registered = list;
                 refreshChecks();
             });
+            $.when(devicesLoaded, loadMembers()).always(renderMembers);
 
             $p.on('change', applyProtocol);
             $('#transport').on('change', applyEndpoint);
@@ -510,6 +570,16 @@
                                 <div class="ed-note" id="proto-note"></div>
 
                                 <th:block th:replace="~{fragments/device-form :: settings}"></th:block>
+
+                                <!-- OPC UA 게이트웨이의 하위 장비(docs/OPC_UA_SIMULATION_DESIGN.md §4.5·§8.2). 저장은 장비 설정이 아니라 테이블이다 -->
+                                <div class="mt-2" id="ua-members-group" style="display:none">
+                                    <label class="form-label" for="ua-members">Member devices</label>
+                                    <select class="form-select" id="ua-members" multiple></select>
+                                    <small class="form-hint">
+                                        Gateway mode. Each member's simulation targets become nodes in a folder named after the device,
+                                        e.g. ns=2;s=Modbus-1.3_100. Leave empty for a plain OPC UA device.
+                                    </small>
+                                </div>
                             </div>
                         </div>
 
@@ -523,6 +593,7 @@
 
 <th:block th:replace="~{fragments/tabler :: scripts}"></th:block>
 <th:block th:replace="~{fragments/tabler :: tree-scripts}"></th:block>
+<th:block th:replace="~{fragments/tabler :: select-scripts}"></th:block>
 <script src="/js/cts-range.js"></script>
 <script src="/js/cts-datatypes.js"></script>
 <script src="/js/cts-datatype-picker.js"></script>

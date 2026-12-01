@@ -60,6 +60,10 @@ public class SimulationTargetValidator {
      */
     public String validate(Device device, Simulation simulation) {
         if (simulation == null) return null;
+        String readOnly = readOnlyError(device, simulation);
+        if (readOnly != null) return readOnly;
+        String collision = memberCollision(device, simulation.getTarget());
+        if (collision != null) return collision;
         String target = simulation.getTarget();
         if (simulation.getPolicies() == null || simulation.getPolicies().isEmpty()) {
             return validate(device, target, null);
@@ -91,6 +95,52 @@ public class SimulationTargetValidator {
             if (error != null) return several && policy.getId() != null ? "Policy " + policy.getId() + ": " + error : error;
         }
         return null;
+    }
+
+    /**
+     * Read only 칸(§8.1). OPC UA 노드에만 뜻이 있다. 0/1 밖이거나 다른 프로토콜에 1 이면 막는다.
+     * 같은 문구가 simulation_editor·batchAddSimulations 에 있다.
+     */
+    static String readOnlyError(Device device, Simulation simulation) {
+        Integer r = simulation.getReadOnly();
+        if (r == null || r == 0) return null;
+        if (r != 1) return "Read only must be 0 or 1.";
+        if (protocolOf(device) != null && protocolOf(device) != Protocol.OPC_UA) return "Read only applies to OPC UA devices only.";
+        return null;
+    }
+
+    /** OPC UA 게이트웨이의 하위 장비를 알 때 쓴다(이름 충돌, §10.4). Spring 밖(단위 시험)에서는 비어 있다 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private DeviceService deviceService;
+
+    /**
+     * 게이트웨이 자신의 노드가 하위 장비 노드와 겹치는지. 하위 노드는 ns=2;s=&lt;하위 장비 이름&gt;.&lt;target&gt; 이므로
+     * 자기 target 이 "하위 장비 이름." 으로 시작하면 겹친다(docs/OPC_UA_SIMULATION_DESIGN.md §10.4).
+     *
+     * @param names 장비 id → 이름
+     */
+    public static String memberCollision(String target, java.util.Collection<Integer> memberIds, java.util.Map<Integer, String> names) {
+        com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaNodeIds.Parsed p =
+                com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaNodeIds.parse(target);
+        if (p.error != null || !p.isString() || memberIds == null) return null;
+        for (Integer id : memberIds) {
+            String name = names.get(id);
+            if (name != null && p.text.startsWith(name + ".")) {
+                return "Target \"" + p.canonical() + "\" collides with member device \"" + name
+                        + "\". Rename the target or remove the member.";
+            }
+        }
+        return null;
+    }
+
+    private String memberCollision(Device device, String target) {
+        if (deviceService == null || protocolOf(device) != Protocol.OPC_UA || device.getId() == null) return null;
+        List<Integer> members = deviceService.gatewayMemberIds(device.getId());
+        if (members.isEmpty()) return null;
+        java.util.Map<Integer, String> names = new java.util.HashMap<>();
+        for (Device d : deviceService.selectDevices()) names.put(d.getId(), d.getName());
+        return memberCollision(target, members, names);
     }
 
     private static Protocol protocolOf(Device device) {
@@ -332,6 +382,10 @@ public class SimulationTargetValidator {
                 if (prefix != null) return cipTypeMismatch(prefix, dataType, t);
                 return null;
             }
+
+            case OPC_UA:
+                // NodeId: ns=2;s=<name> 또는 ns=2;i=<number> (docs/OPC_UA_SIMULATION_DESIGN.md §10.2)
+                return com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaNodeIds.error(t);
 
             // GENERIC: tx 필드명은 자유 형식이라 등록을 막지 않는다 (API 쓰기 시점에 존재 확인).
             // DB: target 은 ${policyId} 치환이 들어가는 SQL 템플릿이라 형식 검증 대상이 아니다.

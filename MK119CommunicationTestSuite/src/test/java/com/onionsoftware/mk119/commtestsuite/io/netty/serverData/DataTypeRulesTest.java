@@ -44,6 +44,14 @@ class DataTypeRulesTest {
     }
 
     @Test
+    void opcUaNodesTakeOneTypePerOpcUaDataTypeDoubleFirst() {
+        // docs/OPC_UA_SIMULATION_DESIGN.md §5: Double 이 기본값. 바이트 순서는 보이지 않아 하나씩만
+        assertEquals(Arrays.asList(FP64HA, FP32DA, SI32DA, UI32DA, SI16BA, UI16BA, SI8, UI8, SI64HA, BINARY),
+                allowed(Protocol.OPC_UA, "ns=2;s=A"));
+        assertEquals(allowed(Protocol.OPC_UA, "ns=2;s=A"), allowed(Protocol.OPC_UA, "ns=2;i=1"));
+    }
+
+    @Test
     void registerProtocolsKeepSizedTypes() {
         List<DataType> reg = allowed(Protocol.MODBUS, "3_10");
         assertEquals(UI16AB, reg.get(0));

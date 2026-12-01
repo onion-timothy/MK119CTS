@@ -24,6 +24,8 @@ public class SimulationListItem {
     private final int enabled;
     private final String name;
     private final int stopOnControl;
+    /** OPC UA 노드의 읽기 전용(0/1). 옛 행의 NULL 은 0 */
+    private final int readOnly;
 
     public SimulationListItem(Simulation s) {
         this.id = s.getId();
@@ -33,6 +35,7 @@ public class SimulationListItem {
         this.enabled = s.getEnabled();
         this.name = s.getName();
         this.stopOnControl = s.getStopOnControl();
+        this.readOnly = s.readOnlyNode() ? 1 : 0;
     }
 
     public Integer getId() { return id; }
@@ -42,4 +45,5 @@ public class SimulationListItem {
     public int getEnabled() { return enabled; }
     public String getName() { return name; }
     public int getStopOnControl() { return stopOnControl; }
+    public int getReadOnly() { return readOnly; }
 }

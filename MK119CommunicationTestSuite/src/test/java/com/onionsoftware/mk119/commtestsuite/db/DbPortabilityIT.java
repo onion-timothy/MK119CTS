@@ -194,6 +194,14 @@ class DbPortabilityIT {
                     "장비 이름 중복(MB-1)은 거절된다", "거절", "");
             check(fails(() -> app.update("INSERT INTO simulations (enabled, name, stop_on_control, device_id) VALUES (0, 's100', 0, 10)")),
                     "같은 장비의 시뮬레이션 이름 중복(s100)은 거절된다", "거절", "");
+            // OPC UA 게이트웨이 하위 장비: 외래키는 없고 (gateway_id, member_id) 만 유일하다(OPC UA 설계 §8.2)
+            app.update("INSERT INTO opcua_gateway_members (gateway_id, member_id) VALUES (9001, 9002)");
+            check(fails(() -> app.update("INSERT INTO opcua_gateway_members (gateway_id, member_id) VALUES (9001, 9002)")),
+                    "같은 게이트웨이에 같은 하위 장비(9001, 9002)는 거절된다", "거절", "");
+            check(!fails(() -> app.update("INSERT INTO opcua_gateway_members (gateway_id, member_id) VALUES (9003, 9002)")),
+                    "없는 장비 id 도 들어간다(외래키 없음) — 지운 하위 장비를 장애 시뮬레이션으로 남긴다", "들어감", "");
+            check(!fails(() -> app.queryForList("SELECT read_only FROM simulations")),
+                    "simulations.read_only 열이 있다(OPC UA 노드의 읽기 전용)", "있음", "");
 
             // 5. 유니코드
             section("5. 유니코드 저장", "JPA 로 저장하고 JDBC·JPA 로 다시 읽는다: \"" + UNICODE + "\"");
@@ -571,7 +579,7 @@ class DbPortabilityIT {
     private static List<String> narrowColumns(Map<String, Map<String, SchemaInspector.Column>> cols) {
         Set<String> app = new HashSet<>(Arrays.asList("groups", "devices", "simulations", "errors", "error_discard",
                 "error_timeout", "error_garbage", "error_disconnect", "error_simulation", "error_status", "protocol_definitions",
-                "test_plans", "test_plan_actions", "test_plan_runs", "test_plan_run_actions"));
+                "opcua_gateway_members", "test_plans", "test_plan_actions", "test_plan_runs", "test_plan_run_actions"));
         List<String> out = new ArrayList<>();
         cols.forEach((t, cs) -> {
             if (!app.contains(t)) return;

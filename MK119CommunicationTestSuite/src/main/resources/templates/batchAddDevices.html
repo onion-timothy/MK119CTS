@@ -199,7 +199,7 @@
         //  서버는 batchInsert 시점에 같은 규칙으로 다시 검사하므로 이쪽이 뚫려도 DB 는 보호된다.
         // ─────────────────────────────────────────────────────────────────────
         const TRANSPORT_PROTOCOLS = {
-            TCP: ['GENERIC','MODBUS','XGT_PLC','DAEYUN_RCU','DB','ETHERNET_IP'],
+            TCP: ['GENERIC','MODBUS','XGT_PLC','DAEYUN_RCU','DB','ETHERNET_IP','OPC_UA'],
             UDP: ['GENERIC','MODBUS','XGT_PLC','SNMP','BACNET','OPC_AGENT','DB']
         };
         const POLICIES = ['STATIC','RANDOM','ACCUMULATE','SEQUENCE'];
@@ -347,7 +347,33 @@
                 }
             }
 
-            return validateCommSettings(protocol, d.communicationSettings);
+            let commError = validateCommSettings(protocol, d.communicationSettings);
+            if (commError) return commError;
+            return validateMembers(protocol, d.members);
+        }
+
+        /**
+         * OPC UA 게이트웨이의 하위 장비(엑셀 열 members, 장비 이름을 쉼표로). 이미 등록된 장비만 고를 수 있다.
+         * 이름을 id 로 바꾼 뒤 편집기와 같은 규칙(CtsDeviceForm.memberProblem)을 탄다. 서버 validateBatch 와 같은 순서·문구
+         */
+        function memberNamesOf(raw) {
+            return blank(raw) ? [] : String(raw).split(',').map(x => x.trim()).filter(x => x !== '');
+        }
+
+        function validateMembers(protocol, raw) {
+            const names = memberNamesOf(raw);
+            if (!names.length) return null;
+            const byName = {}, info = {};
+            registeredDevices.forEach(function (d) {
+                byName[d.name] = d.id;
+                info[d.id] = { name: d.name, protocol: d.protocol };
+            });
+            const ids = [];
+            for (let i = 0; i < names.length; i++) {
+                if (byName[names[i]] === undefined) return 'Member device "' + names[i] + '" does not exist.';
+                ids.push(byName[names[i]]);
+            }
+            return CtsDeviceForm.memberProblem(String(protocol), null, ids, info, []);
         }
 
         /** simulation 은 device 안에서만 이름이 유일해야 한다 (DB 제약: UNIQUE(name, device_id)). */
@@ -837,7 +863,9 @@
                         port: r.port,
                         protocol: r.protocol,
                         communicationSettings: cs,
-                        enabled: r.enabled
+                        enabled: r.enabled,
+                        // OPC UA 게이트웨이의 하위 장비 이름(쉼표로). 다른 프로토콜은 비워 둔다
+                        members: r.members
                     };
                 });
 

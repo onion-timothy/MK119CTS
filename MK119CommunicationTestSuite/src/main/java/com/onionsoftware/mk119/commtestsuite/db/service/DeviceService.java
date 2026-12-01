@@ -44,6 +44,13 @@ public class DeviceService {
     private final BACnetService bacnetService;
     private final Logger logger = LoggerFactory.getLogger("agent");
     private final DeviceRepository deviceRepository;
+    /** OPC UA 게이트웨이의 하위 장비(docs/OPC_UA_SIMULATION_DESIGN.md §8.2). 외래키가 없는 테이블이다 */
+    @Autowired
+    @Lazy
+    private com.onionsoftware.mk119.commtestsuite.db.repository.OpcUaGatewayMemberRepository gatewayMemberRepository;
+    @Autowired
+    @Lazy
+    private com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaRuntime opcUaRuntime;
 
     @PostConstruct
     public void init() {
@@ -67,7 +74,42 @@ public class DeviceService {
 
     public void insertDevice(Device device) {
         Device inserted = deviceRepository.save(device);
+        saveGatewayMembers(inserted, device.getMemberIds());
         startDevice(inserted);
+    }
+
+    /**
+     * 게이트웨이의 하위 장비 목록을 통째로 바꾼다. memberIds 가 null 이면 건드리지 않는다(목록을 보내지 않은 요청).
+     * OPC UA 가 아닌 장비는 남은 행을 지운다(프로토콜을 바꾼 경우). 장비를 띄우기 전에 불러야 게이트웨이가 새 목록을 읽는다.
+     */
+    private void saveGatewayMembers(Device device, List<Integer> memberIds) {
+        if (device == null || device.getId() == null) return;
+        boolean gateway = device.getProtocol() == Protocol.OPC_UA;
+        if (memberIds == null && gateway) return;
+        gatewayMemberRepository.deleteByGatewayId(device.getId());
+        if (!gateway || memberIds == null) return;
+        java.util.Set<Integer> seen = new java.util.LinkedHashSet<>(memberIds);
+        for (Integer id : seen) {
+            if (id != null) gatewayMemberRepository.save(new com.onionsoftware.mk119.commtestsuite.db.bean.OpcUaGatewayMember(device.getId(), id));
+        }
+    }
+
+    /** 게이트웨이의 하위 장비 id(저장된 순서) */
+    public List<Integer> gatewayMemberIds(Integer gatewayId) {
+        List<Integer> out = new java.util.ArrayList<>();
+        for (com.onionsoftware.mk119.commtestsuite.db.bean.OpcUaGatewayMember m : gatewayMemberRepository.findByGatewayIdOrderByIdAsc(gatewayId)) {
+            out.add(m.getMemberId());
+        }
+        return out;
+    }
+
+    /** 이 장비를 하위 장비로 둔 게이트웨이 id */
+    public List<Integer> gatewaysOfMember(Integer memberId) {
+        List<Integer> out = new java.util.ArrayList<>();
+        for (com.onionsoftware.mk119.commtestsuite.db.bean.OpcUaGatewayMember m : gatewayMemberRepository.findByMemberId(memberId)) {
+            out.add(m.getGatewayId());
+        }
+        return out;
     }
 
     /**
@@ -82,6 +124,10 @@ public class DeviceService {
      */
     @Transactional
     public List<String> deleteDevice(Integer id) {
+        // 게이트웨이의 이 장비 노드는 남겨 Bad_ConfigurationError 를 내게 한다(§8.2). 시뮬레이션을 지우기 전에 표시한다
+        opcUaRuntime.onDeviceDeleted(id);
+        // 게이트웨이 자신이면 그 하위 장비 행을 지운다. 하위 장비로서의 행은 남긴다(외래키 없음)
+        gatewayMemberRepository.deleteByGatewayId(id);
         stopDevice(id);
         errorService.deleteErrorsByDeviceId(id);
         simulationService.deleteSimulationByDeviceId(id);
@@ -96,7 +142,10 @@ public class DeviceService {
     public void updateDevice(Device device) {
         stopDevice(device.getId());
         Device updated = deviceRepository.save(device);
+        saveGatewayMembers(updated, device.getMemberIds());
         startDevice(updated);
+        // 이 장비를 품은 게이트웨이의 하위 폴더(이름이 바뀌었을 수 있다)
+        opcUaRuntime.onDeviceChanged(updated.getId());
     }
 
     public void restartDevice(Device device) {

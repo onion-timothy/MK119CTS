@@ -76,4 +76,11 @@ public class Device {
     @OneToMany(mappedBy = "device", cascade = CascadeType.REMOVE)
     @JsonIgnore
     private List<com.onionsoftware.mk119.commtestsuite.db.bean.error.DeviceError> errors;
+
+    /**
+     * OPC UA 게이트웨이의 하위 장비 id(docs/OPC_UA_SIMULATION_DESIGN.md §8.2). 저장은 테이블 opcua_gateway_members 에 한다.
+     * 장비 저장 요청에 실려 올 때만 쓴다 — 없으면(null) 하위 장비 목록을 건드리지 않고, 빈 목록이면 모두 뺀다.
+     */
+    @Transient
+    private List<Integer> memberIds;
 }

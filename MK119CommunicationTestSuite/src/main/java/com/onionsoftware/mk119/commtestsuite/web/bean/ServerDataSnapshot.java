@@ -128,6 +128,29 @@ public class ServerDataSnapshot {
             }
             snap.payload.put("tags", tags);
             snap.registry = registryOf(sd, true);
+        } else if (sd instanceof OpcUaData) {
+            // OPC UA: 등록된 노드마다 값 하나. 아직 쓴 적 없는 노드는 null(클라이언트는 0 을 받는다)
+            OpcUaData u = (OpcUaData) sd;
+            snap.protocol = Protocol.OPC_UA;
+            Map<String, Object> nodes = new LinkedHashMap<>();
+            for (Simulation s : sd.indexedSimulations()) {
+                if (s == null || s.getTarget() == null) continue;
+                String node = ServerDataCells.canonical(Protocol.OPC_UA, s.getTarget());
+                if (!nodes.containsKey(node)) nodes.put(node, u.value(node));
+            }
+            snap.payload.put("nodes", nodes);
+            // 게이트웨이면 하위 장비 목록(이름·프로토콜·상태). 하위 값은 하위 장비 화면에서 본다(§9)
+            if (sd.getIoServer() instanceof com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaIOServer) {
+                List<Map<String, Object>> members =
+                        ((com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaIOServer) sd.getIoServer()).memberSummary();
+                if (!members.isEmpty()) snap.payload.put("members", members);
+            }
+            snap.registry = registryOf(sd, false);
+            for (TargetInfo info : snap.registry) {
+                info.target = ServerDataCells.canonical(Protocol.OPC_UA, info.target);
+                info.wireType = com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaTypes.kindOf(
+                        info.dataType == null ? null : DataType.valueOf(info.dataType), Protocol.OPC_UA, info.target).uaName();
+            }
         } else if (sd instanceof GenericData) {
             GenericData g = (GenericData) sd;
             snap.protocol = Protocol.GENERIC;

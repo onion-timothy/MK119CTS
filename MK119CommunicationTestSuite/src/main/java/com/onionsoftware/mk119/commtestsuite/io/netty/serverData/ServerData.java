@@ -3,6 +3,7 @@ package com.onionsoftware.mk119.commtestsuite.io.netty.serverData;
 import com.onionsoftware.mk119.commtestsuite.db.bean.Simulation;
 import com.onionsoftware.mk119.commtestsuite.db.bean.SimulationPolicy;
 import com.onionsoftware.mk119.commtestsuite.enums.DataType;
+import com.onionsoftware.mk119.commtestsuite.enums.Protocol;
 import com.onionsoftware.mk119.commtestsuite.io.netty.IOServer;
 import com.onionsoftware.mk119.commtestsuite.io.netty.packet.Modbus;
 import etherip.types.CIPData;
@@ -293,6 +294,7 @@ public abstract class ServerData {
             return v;
         }
         if (this instanceof SnmpData) return ((SnmpData) this).getOidValueMap().get(target);
+        if (this instanceof OpcUaData) return ((OpcUaData) this).value(target);
         if (this instanceof GenericData) return ((GenericData) this).getTxFieldsIdValueMap().get(target);
         if (this instanceof BACnetData) {
             // BACnet 은 simulation ID 로 저장하므로 target → simulation 을 먼저 찾는다.
@@ -310,6 +312,56 @@ public abstract class ServerData {
             }
         }
         return null;
+    }
+
+    /**
+     * target 의 값을 그 dataType 으로 해석해 읽는다. {@link #setServerData} 가 값을 레지스터·바이트로 펼치는 것의 역방향이다.
+     * Modbus 레지스터·XGT 블록은 dataType 의 폭만큼 모아 그 바이트 순서로 해석하고(UI32 DC 면 레지스터 둘),
+     * 값을 그대로 담는 프로토콜은 {@link #readValueAt} 과 같다. OPC UA 게이트웨이가 하위 장비 값을 낼 때 쓴다
+     * (docs/OPC_UA_SIMULATION_DESIGN.md §6.5). 읽을 수 없으면 null.
+     */
+    public Double readTyped(String target, DataType dataType) {
+        if (target == null) return null;
+        String t = canonicalTarget(target);
+        try {
+            if (this instanceof ModbusData && t.contains("_") && dataType != null && dataType.getByteCount() > 0) {
+                ModbusData m = (ModbusData) this;
+                String[] tk = t.split("_");
+                int fc = Integer.parseInt(tk[0]);
+                int start = Integer.parseInt(tk[1]);
+                if (fc == 3 || fc == 4) {
+                    short[] regs = fc == 3 ? m.getHolding_registers() : m.getInput_registers();
+                    int count = Math.max(1, dataType.getByteCount() / 2);
+                    if (start < 0 || start + count > regs.length) return null;
+                    byte[] stored = new byte[count * 2];
+                    for (int i = 0; i < count; i++) {
+                        stored[i * 2] = (byte) (regs[start + i] >> 8);
+                        stored[i * 2 + 1] = (byte) regs[start + i];
+                    }
+                    // 1바이트 타입은 레지스터에 담을 수 없다(DataTypeRules 가 막는다)
+                    return TypedBytes.decode(dataType, stored);
+                }
+            }
+            if (this instanceof XGTData && t.length() >= 4 && dataType != null && dataType.getByteCount() > 0) {
+                XGTData x = (XGTData) this;
+                List<String> cells = ServerDataCells.of(Protocol.XGT_PLC, t, dataType);
+                char blockChar = t.charAt(1);
+                byte[] block = blockChar == 'M' ? x.getMblock() : blockChar == 'D' ? x.getDblock()
+                        : blockChar == 'P' ? x.getPblock() : blockChar == 'K' ? x.getKblock()
+                        : blockChar == 'S' ? x.getSblock() : blockChar == 'U' ? x.getUblock() : null;
+                if (block == null || cells.isEmpty()) return null;
+                int first = Integer.parseInt(cells.get(0).substring(3));
+                int n = dataType.getByteCount();
+                if (first < 0 || first + n > block.length) return null;
+                byte[] stored = new byte[n];
+                System.arraycopy(block, first, stored, 0, n);
+                return TypedBytes.decode(dataType, stored);
+            }
+        } catch (RuntimeException e) {
+            return null;
+        }
+        Number raw = readValueAt(t);
+        return raw == null ? null : raw.doubleValue();
     }
 
     public List<String> computeAffectedTargets(String baseTarget, DataType dataType) {
@@ -653,6 +705,8 @@ public abstract class ServerData {
         } else if (this instanceof EthernetIPData) {
             EthernetIPData ethernetIPData = (EthernetIPData) this;
             ethernetIPData.putTagValue(target, value, dataType);
+        } else if (this instanceof OpcUaData) {
+            ((OpcUaData) this).put(target, value);
         } else {
             // 분기가 없는 프로토콜(BACNET 등)은 여기서 멈춘다.
             // 예전에는 조용히 통과해서 호출자가 ok 를 받고, 그 뒤 lock 까지 걸려 simulation 이 멈췄다.
