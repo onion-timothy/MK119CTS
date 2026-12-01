@@ -63,24 +63,28 @@ public class ValueErrorJob implements Runnable {
             LoggerFactory.getLogger("simulation").info("{} error occurred on device {}({}) target {}, keeping the current value", error.getMode(), simulation.getDevice().getName(), simulation.getDevice().getId(), simulation.getTarget());
         }
 
+        int hold = error.getHoldSeconds();
+        // 품질을 잠금보다 먼저 건다. 잠금 알림이 Server Data 화면에 품질을 함께 싣고 간다(잠금과 품질은 같은 시간 동안)
+        if (error instanceof StatusError && protocol != Protocol.DB) applyStatus((StatusError) error, simulation, hold);
+
         // holdSeconds 는 쓰기 보호로 건다. API write 의 lock 과 같은 수단이라
         // 정지 중에는 ACCUMULATE 누적과 SEQUENCE 위치도 나아가지 않는다. 0 이면 잠그지 않는다.
-        int hold = error.getHoldSeconds();
         if (hold > 0 && protocol != Protocol.DB) {
             simulationService.stopSimulationFor(simulation.getDevice(), simulation, hold,
                     ServerDataChangeSource.ERROR_SIMULATION);
             LoggerFactory.getLogger("simulation").info("Simulation stopped for device {}({}) target {} for {}s.", simulation.getDevice().getName(), simulation.getDevice().getId(), simulation.getTarget(), hold);
         }
 
-        if (error instanceof StatusError && protocol != Protocol.DB) {
-            long code = ((StatusError) error).getStatusCode();
-            ioServerInstances.getServerInstance(simulation.getDevice().getId()).ifPresent(server -> {
-                ServerData serverData = server.getServerData();
-                if (serverData != null) serverData.applyStatus(simulation.getTarget(), code, hold);
-            });
-            OpcUaStatus named = OpcUaStatus.ofCode(code);
-            LoggerFactory.getLogger("simulation").info("Status {} set on device {}({}) target {} for {}s.", named == null ? String.format("0x%08X", code) : named.name(), simulation.getDevice().getName(), simulation.getDevice().getId(), simulation.getTarget(), hold);
-        }
+    }
+
+    private void applyStatus(StatusError status, Simulation simulation, int hold) {
+        long code = status.getStatusCode();
+        ioServerInstances.getServerInstance(simulation.getDevice().getId()).ifPresent(server -> {
+            ServerData serverData = server.getServerData();
+            if (serverData != null) serverData.applyStatus(simulation.getTarget(), code, hold);
+        });
+        OpcUaStatus named = OpcUaStatus.ofCode(code);
+        LoggerFactory.getLogger("simulation").info("Status {} set on device {}({}) target {} for {}s.", named == null ? String.format("0x%08X", code) : named.name(), simulation.getDevice().getName(), simulation.getDevice().getId(), simulation.getTarget(), hold);
     }
 
     /**

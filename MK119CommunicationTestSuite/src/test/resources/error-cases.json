@@ -827,6 +827,73 @@
         "statusCode": "7"
       },
       "expect": "Unknown status code \"7\"."
+    },
+    {
+      "protocol": "OPC_UA",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "name": "status on OPC UA ok",
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationId": 12,
+        "holdSeconds": 10,
+        "statusCode": "Bad_SensorFailure"
+      },
+      "expect": null
+    },
+    {
+      "protocol": "OPC_UA",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "name": "status on OPC UA keeps the value (value blank)",
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationName": "Pump",
+        "holdSeconds": 5,
+        "statusCode": "Uncertain_LastUsableValue"
+      },
+      "expect": null
+    },
+    {
+      "protocol": "OPC_UA",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "name": "status on OPC UA, Good + blank value (stale value)",
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationId": 13,
+        "holdSeconds": 5,
+        "statusCode": "Good"
+      },
+      "expect": null
+    },
+    {
+      "protocol": "OPC_UA",
+      "simulations": {
+        "12": "Boiler temp",
+        "13": "Pump"
+      },
+      "name": "status on OPC UA still needs hold",
+      "row": {
+        "frequency": 10,
+        "interval": 5,
+        "mode": "STATUS",
+        "simulationId": 12,
+        "statusCode": "Bad_SensorFailure"
+      },
+      "expect": "Hold must be 1 to 60 seconds."
     }
   ]
 }

@@ -139,6 +139,13 @@ public class ServerDataSnapshot {
                 if (!nodes.containsKey(node)) nodes.put(node, u.value(node));
             }
             snap.payload.put("nodes", nodes);
+            // 노드 품질(STATUS 에러). Good 이 아닌 노드만 이름으로(§7.4)
+            Map<String, String> quality = new LinkedHashMap<>();
+            u.liveStatuses().forEach((t, code) -> {
+                com.onionsoftware.mk119.commtestsuite.enums.OpcUaStatus st = com.onionsoftware.mk119.commtestsuite.enums.OpcUaStatus.ofCode(code);
+                quality.put(t, st == null ? String.format("0x%08X", code) : st.name());
+            });
+            snap.payload.put("quality", quality);
             // 게이트웨이면 하위 장비 목록(이름·프로토콜·상태). 하위 값은 하위 장비 화면에서 본다(§9)
             if (sd.getIoServer() instanceof com.onionsoftware.mk119.commtestsuite.io.opcua.OpcUaIOServer) {
                 List<Map<String, Object>> members =

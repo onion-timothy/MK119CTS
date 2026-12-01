@@ -1,7 +1,8 @@
 # OPC UA 시뮬레이션 — 사전 조사와 설계
 
-> 상태: **설계안 (2026-11-25, 2026-11-26 Milo 1.1.8 기준으로 개정·게이트웨이 하위 장비 노드 추가·§13 결정 반영)**. 구현 전이다.
-> §13 은 10번(`advertisedHost`, 1단계에는 두지 않는 쪽으로 권장)을 빼고 정했다(2026-11-26, 8·13번은 2026-11-30 수정. 8번의 저장은 에러 스키마 개편으로). 1단계 구현은 계획을 따로 보이고 승인받은 뒤 시작한다.
+> 상태: **1·2단계 구현됨 (2026-11-30, 미커밋)**. 설계안 2026-11-25, 2026-11-26 Milo 1.1.8 기준으로 개정·게이트웨이 하위 장비 노드 추가·§13 결정 반영.
+> §13 은 모두 정했다(2026-11-26, 8·13번은 2026-11-30 수정. 8번의 저장은 에러 스키마 개편으로. 10번 `advertisedHost` 는 2026-11-30 에 두지 않기로 했다).
+> 구현하며 설계와 달라진 것과 확인한 것은 §17 에 적는다. 3단계(보안)·4단계(모델)는 아직이다.
 >
 > 개정 배경: 운영 런타임이 Java 17·Spring Boot 2.7.18·Netty 4.1.141 로 바뀌었다(3.0.0, `docs/JDK17_NETTY_UPGRADE_PLAN.md`).
 > 그래서 Java 8 용 Milo 0.6.16 대신 1.1.8 을 쓴다. 1.1.8 의 동작 일부는 CTS 와 같은 classpath 에서 스파이크로 확인했다(§2.5, 결과는 `logs/upgrade/6-opcua-doc/`).
@@ -328,7 +329,7 @@ OpcUaRuntime (@Component, 하나)
   | `0.0.0.0` | `172.16.1.207` | `opc.tcp://0.0.0.0:…` — 쓸 수 없다 |
 
 - host 가 특정 IP 면 그 IP 에만 바인드한다. 127.0.0.1 로는 붙지 못한다(다른 프로토콜과 같다).
-- NAT·Docker 뒤에서 광고 주소가 달라야 할 때만 설정 칸 `advertisedHost` 를 더한다(§3.5, §13-10). 같은 망이면 필요 없다.
+- 광고 주소를 따로 정하는 칸(`advertisedHost`)은 두지 않는다(§3.5, §13-10). 같은 망에서는 필요 없고, NAT·Docker 뒤에서 쓸 일이 생기면 그때 더한다.
 
 ### 3.4 패킷 로그
 
@@ -342,7 +343,24 @@ OPC UA 청크는 길고, 3단계에서 암호화되면 덤프가 쓸모없다.
 26-11-25 10:15:05 INFO  : TX WriteResponse — Good
 ```
 
+### 3.4.1 Device 와 서버·엔드포인트 (2026-11-30)
+
+**1 Device : 1 서버 : 1 포트 : 1 path** 다. 엔드포인트는 저장하지 않고 장비에서 계산한다.
+
+| OPC UA | CTS |
+|---|---|
+| 서버(applicationUri 하나, 노드 트리 하나) | Device 하나. applicationUri 는 `urn:onionsoftware:cts:server:<장비 이름>` |
+| 엔드포인트(URL × 보안 방식) | 광고 hostname(§3.3) × `endpointPath` × 보안. 1단계는 None 하나라 host 가 특정 IP 면 정확히 1개 |
+| 노드 | Simulation 하나(§4.1). 게이트웨이면 하위 장비 target 도 노드(§4.5) |
+
+- 여러 장비가 한 포트를 path 로 나눠 쓰는 방식은 두지 않는다. 엔드포인트 중복 검사, 장비마다 IOServer 하나, DISCONNECT(포트를 닫는다)가 모두 "장비 = 포트" 를 전제한다.
+  여러 장비를 한 주소로 모으는 것은 게이트웨이가 맡는다.
+- `endpointPath` 는 흉내 내는 실제 장비의 URL 모양을 맞추는 칸이다(지멘스 S7-1500 은 path 없음, Prosys 는 `/OPCUA/SimulationServer` 등).
+- 엔드포인트 URL 을 편집기·대시보드에 보이는 것은 제안만 했고 구현하지 않았다.
+
 ### 3.5 광고 주소 `advertisedHost` 가 필요한 경우 (§13-10)
+
+> 두지 않기로 했다(2026-11-30). 아래는 나중에 필요해질 때를 위한 기록이다.
 
 OPC UA 클라이언트는 두 번에 걸쳐 붙는다.
 
@@ -943,7 +961,7 @@ Milo 를 넣어도 Netty·Guava 버전은 바뀌지 않는다(§2.4). 그래도 
 | 7 | 잠금에 막힌 Write 의 응답 | **읽기 전용과 구분한다.** 읽기 전용은 `Bad_NotWritable`, 잠금은 Good + 로그(§6.6) |
 | 8 | STATUS 모드 | 동작: SIMULATION 모드 + StatusCode. 값을 쓰고 잠그는 동안 StatusCode, 풀리면 Good 이고 시뮬레이션이 다음 주기에 복구(§7.4). StatusCode 는 에러 스키마 개편의 `error_status` 테이블에 둔다(`docs/ERROR_SCHEMA_REDESIGN.md`) |
 | 9 | testkit 클라이언트 | 일단 파이썬 최소 구현 |
-| 10 | 광고 hostname 설정 칸 `advertisedHost` | **보류.** 쓰임새는 §3.5. 1단계에는 두지 않는 것을 권한다 |
+| 10 | 광고 hostname 설정 칸 `advertisedHost` | **두지 않는다**(2026-11-30). 같은 망 운영에서는 필요 없다. NAT·Docker 에서 필요해지면 그때 더한다(§3.5) |
 | 11 | slf4j 1.7 에서 `NonceUtil` 스레드가 `NoSuchMethodError` 로 끝나는 것(§2.4) | 그대로 둔다. 첫 OPC UA 장비 기동 때 까닭을 INFO 로 남긴다. slf4j 2 는 Spring Boot 3 때 함께 |
 | 12 | OPC UA 장비당 힙 약 8 MB(§14) | 받아들이고 매뉴얼 메모리 요구에 적는다. 장비 수 상한은 두지 않는다 |
 | 13 | 하위 장비를 정하는 방법(§4.5) | 별도 테이블 `opcua_gateway_members`, **FK 없음**(§8.2). 지워진 하위 장비는 행이 남아 `Bad_ConfigurationError` 를 내는 장애 시뮬레이션이 된다 |
@@ -977,8 +995,8 @@ Milo 를 넣어도 Netty·Guava 버전은 바뀌지 않는다(§2.4). 그래도 
 - [x] host `0.0.0.0` 일 때 GetEndpoints 가 돌려주는 URL(§3.3) — 요청 host 에 맞는 것 하나
 - [x] 장비 50개 기동 시간과 힙 사용량 — 아래
 - [ ] UaExpert 와 MK119 실물로 Browse·Read·Subscribe·Write
-- [ ] 게이트웨이 노드 수에 따른 힙: cts_std 장비 80대(Simulation 수천 개)를 하위 장비로 품은 게이트웨이 하나(§4.5). 이력 `historySize` 기본값도 이것으로 정한다(§6.7)
-- [ ] `CtsNamespace.historyRead` 재정의로 HistoryRead raw 가 Milo 클라이언트에 오는가(§6.7)
+- [x] 게이트웨이 노드 수에 따른 힙: cts_std 장비 80대(Simulation 810개)를 하위 장비로 품은 게이트웨이 하나 — +25~32 MB. `historySize` 기본값 1000(§17.3)
+- [x] `CtsNamespace.historyRead` 재정의로 HistoryRead raw 가 Milo 클라이언트에 오는가(§6.7) — 온다. ContinuationPoint 로 이어 읽는다(`OpcUaServerTest`)
 
 서버 50개(노드 20개씩)를 한 JVM 에 띄운 결과(스파이크, `logs/upgrade/6-opcua-doc/probe2-results.txt`):
 
@@ -1025,3 +1043,40 @@ Milo 를 넣어도 Netty·Guava 버전은 바뀌지 않는다(§2.4). 그래도 
 - `ServerDataValueRules` 의 SI64 범위가 ±2^53 을 넘는 값을 받는 문제는 모든 프로토콜에 해당한다. 따로 고친다.
 - slf4j 2·logback 1.4 이전. Spring Boot 3(jakarta, Hibernate 6)와 함께 따로 한다. 그때 §2.4 의 `NonceUtil` 오류가 사라진다.
 - Netty 4.2 이전. Milo 가 4.2 로 옮기거나 Netty 4.1 EOL(2027-07-01)이 다가오면 앱과 함께 옮긴다. 둘은 classpath 에 공존할 수 없다.
+
+---
+
+## 17. 구현 기록 (2026-11-30, 1·2단계)
+
+### 17.1 만든 것
+
+| 묶음 | 내용 |
+|---|---|
+| 실행 | `io/opcua/`: `OpcUaIOServer`(IOServer 상속, Milo 서버), `CtsTransport`(TCP 감싸기·DISCONNECT·붙잡은 응답·연결 수), `CtsApplicationContext`(System Error·markRx·서비스 로그), `CtsNamespace`(ns=2, 묶음 단위 노드 맞추기·폴더·HistoryRead raw), `NodeBinding`·`OwnNodeBinding`·`MemberNodeBinding`, `OpcUaRuntime`(공유 설정·게이트웨이 역색인·지워진 장비 표시), `OpcUaTypes`, `OpcUaNodeIds`(Milo 없이 쓰는 NodeId 규칙), `HistoryBuffer` |
+| 값 | `OpcUaData`, `ServerData.readTyped`(+`TypedBytes`: 쓰는 함수에 바이트가 모두 다른 값을 한 번 써 보아 바이트 순서를 알아낸다), `ProtocolWritability`, `ServerData.liveStatuses` |
+| DB | `simulations.read_only`, `opcua_gateway_members`(FK 없음, UNIQUE(gateway_id, member_id)), `Device.memberIds`(@Transient, 저장 요청에만) |
+| 검사(Java↔JS) | 설정 칸 4개(`DeviceSettingsValidator`↔`cts-device-form.js`, match·notPrefix 규칙 추가), 하위 장비(`memberProblem` 두 쪽, 공용 사례 `memberCases`), target(`SimulationTargetValidator` OPC_UA ↔ `cts-target-aid.js` OPC_UA scheme), 타입(`DataTypeRules.OPC_UA`↔`cts-datatypes.js`), Read only, STATUS(`ErrorValidator.supportsStatus`↔`cts-error-rules.js`) |
+| §10.1 집합 | `ServerDataCells.SIMULATION_DEFINED_TARGETS`·`SINGLE_TYPE_TARGETS`. Test Plan A4·A6, REST 쓰기, 중복 노드 검사가 OPC UA 에도 걸린다 |
+| 화면 | 장비 편집기(설정 칸·Member devices 다중 선택), 시뮬레이션 편집기·일괄 등록(Read only, `read_only` 열), 장비 일괄 등록(`members` 열: 이미 있는 장비 이름을 쉼표로), 장비 삭제 확인(게이트웨이 알림), Server Data(OPC UA Nodes 카드·Quality 열·하위 장비 줄), 에러 편집기(OPC UA 장비에만 STATUS), Test Plan(노드는 목록에서만) |
+| REST | `GET /api/devices/{id}/members`, `GET /api/devices/{id}/gateways`, 장비 저장 본문의 `memberIds` |
+| 시험 | `OpcUaServerTest`(Milo 클라이언트 통합 시험 19건), `OpcUaNodeIdsTest`·`OpcUaTypesTest`·`HistoryBufferTest`·`ServerDataReadTypedTest`, 기존 시험에 OPC UA 사례, `DbPortabilityIT` 게이트웨이 테이블·`read_only`, testkit `opcua_min.py`·`s28_opc_ua`(21건) |
+
+### 17.2 설계와 달라진 것
+
+| 자리 | 설계 | 구현 | 까닭 |
+|---|---|---|---|
+| 읽기 전용 Write 응답(§6.6) | Milo 가 `Bad_NotWritable` | Milo 는 UserAccessLevel 을 먼저 보고 `Bad_UserAccessDenied` 를 낸다. `CtsApplicationContext` 가 WriteResponse 의 그 코드를 `Bad_NotWritable` 로 바꾼다 | 1단계는 Anonymous 하나라 UserAccessLevel = AccessLevel 이다. 사용자 인증(3단계)을 넣으면 이 변환을 다시 본다 |
+| 스칼라 노드 IndexRange Write(§2.7) | `Bad_IndexRangeInvalid` | Milo 가 filter 앞에서 `Bad_IndexRangeNoData` | 표준이 허용하는 응답이다. filter 에 IndexRange 가 오지 않는다 |
+| Write 의 SourceTimestamp(§2.7) | StatusCode·타임스탬프를 같이 쓰면 `Bad_WriteNotSupported` | StatusCode 가 Good 이 아니면 거절, 타임스탬프는 받고 버린다 | Milo 가 비어 있는 타임스탬프를 now 로 채워 넘겨 클라이언트가 보냈는지 가를 수 없다 |
+| 아직 쓴 적 없는 노드 | — | 0, Good, SourceTimestamp 없음 | 다른 프로토콜의 초기 레지스터와 같다 |
+| 지워진 하위 장비(§8.2) | — | 장비 삭제(화면·`/device/deleteDevice`)가 Simulation 보다 먼저 "지워짐" 을 표시한다. Simulation 을 하나씩 지우면 노드를 만들 근거가 없어져 노드가 사라진다 | 노드는 등록된 Simulation 이 정한다 |
+| 품질 열(2단계) | Server Data 품질 열 | 품질은 잠금과 같은 시간 동안 걸리므로 잠금 알림(`locks`)에 `quality` 를 실어 보낸다. STATUS 에러는 품질을 잠금보다 먼저 건다 | 값이 바뀌지 않는 STATUS(값 비움)도 화면이 알 수 있다 |
+| 장비 일괄 등록 `members` | 이름을 쉼표로 | 이미 등록된 장비만. 같은 파일에서 만드는 장비는 고를 수 없다. 내려받는 템플릿(`device_form.xlsx`)에는 열을 더하지 않았다(빈 열 = 하위 장비 없음) | 하위 장비 id 가 저장 순서에 기대지 않게 |
+| `historySize` 기본값(§8) | 0단계 측정 뒤 | 1000 | 아래 측정 |
+
+### 17.3 측정·확인
+
+- 게이트웨이 하나가 cts_std 의 장비 80대(OPC_UA·DB 제외, Simulation 810개)를 품을 때 힙: 기동 직후 +32 MB, 60초 뒤(이력이 쌓인 뒤) +25 MB(GC 뒤, jcmd). 지우면 원래대로. 노드 810개.
+- `./gradlew build` 297건, `dbTest` 두 DB, JS 사례(장비 설정 54/54, 에러 56/56) 통과. testkit 전체 29개 시나리오: 345건 중 344건 통과(s28 21건 포함). 실패한 s17 은 이번 변경(`GroupService.deleteGroup` 이 지연 로딩 목록을 트랜잭션 밖에서 만짐) 때문이었고, 고친 뒤 s17 을 단독으로 다시 돌려 통과했다.
+- 헤드리스 Chrome: 장비 편집기(설정 칸·Member devices), 시뮬레이션 편집기(Read only), Server Data(노드·하위 장비 줄·Quality 열이 STATUS 동안 나왔다가 풀림), 에러 편집기(OPC UA 장비에만 STATUS).
+- 남은 0단계 확인: UaExpert·MK119 실물로 Browse·Read·Subscribe·Write(§14).

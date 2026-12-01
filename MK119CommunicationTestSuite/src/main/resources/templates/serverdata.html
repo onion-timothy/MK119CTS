@@ -950,7 +950,12 @@
             // 그것만 세면 화면이 갱신되고 있는지 알 수 없다.
             if (ev.seq !== undefined) showSeq(ev.seq, ev.ts);
             applyEventBatch(ev.changes, ev.touched);
-            if (Array.isArray(ev.locks)) applyLocks(ev.locks);
+            // OPC UA 노드 품질은 잠금 알림에 실려 온다(STATUS 에러가 둘을 같은 시간 동안 건다)
+            if (ev.quality && latestSnapshot && latestSnapshot.payload) {
+                latestSnapshot.payload.quality = ev.quality;
+                if (!Array.isArray(ev.locks)) renderSnapshot(latestSnapshot);
+            }
+            if (Array.isArray(ev.locks)) applyLocks(ev.locks, !!ev.quality);
             return;
         }
         // Single-change form (kept for compatibility).
@@ -1031,13 +1036,13 @@
      * 바뀐 것이 있으면 스냅샷과 같은 그리기로 다시 그린다. 칸 색, 패널의 locked 수, Watch, Inspection 이
      * 모두 snap.locks 를 보기 때문이다. lock 은 자주 바뀌지 않아 비용은 스냅샷 한 번 수준이다.
      */
-    function applyLocks(list) {
+    function applyLocks(list, force) {
         if (!latestSnapshot) return;
         const before = latestSnapshot.locks || [];
         const same = before.length === list.length
             && before.every(function (t) { return list.indexOf(t) >= 0; });
         latestSnapshot.locks = list.slice();
-        if (!same) renderSnapshot(latestSnapshot);
+        if (!same || force) renderSnapshot(latestSnapshot);
     }
 
     function applyEventDelta(ev) {
@@ -2775,6 +2780,21 @@
         }] };
     }
 
+    /** OPC UA 노드 카드. 키/값 카드에 품질 열을 더한다. Good 이면 비워 둔다 */
+    function sdOpcUaCard(p, locks, reg) {
+        const quality = p.quality || {};
+        const targets = sdUnionTargets(p.nodes, reg.list, null, sdCompareText);
+        const rows = targets.map(function (t) {
+            return sdRow(t, (p.nodes || {})[t], locks, reg, { address: t, quality: quality[t] || '' });
+        });
+        return { key: 'nodes', title: 'OPC UA Nodes', tables: [{
+            key: 'sd_nodes',
+            columns: sdColumns({ title: 'Node ID', field: 'address', kind: 'text' },
+                [{ title: 'Quality', field: 'quality', kind: 'text', headerSort: false }]),
+            rows: rows
+        }] };
+    }
+
     /**
      * TX 필드 카드. Generic 장비 전체와 Daeyun 의 Generic 영역이 같은 함수를 쓴다.
      * 값을 넣을 수 없는 필드(STATIC·REF·ITERATION)는 행으로 두지 않고 머리글에 수만 알린다.
@@ -2957,8 +2977,8 @@
             case 'BACNET':      return sdBacnetCards(p, locks);
             case 'SNMP':        return [sdKeyValueCard('oids', 'SNMP OIDs', 'OID', p.oids, locks, reg, sdCompareOid)];
             case 'ETHERNET_IP': return [sdKeyValueCard('tags', 'EtherNet/IP Tags', 'Tag', p.tags, locks, reg, sdCompareText)];
-            // OPC UA 노드: NodeId 와 값. 타입 칸은 CTS 타입 · OPC UA 타입(docs/OPC_UA_SIMULATION_DESIGN.md §9)
-            case 'OPC_UA': return [sdKeyValueCard('nodes', 'OPC UA Nodes', 'Node ID', p.nodes, locks, reg, sdCompareText)];
+            // OPC UA 노드: NodeId 와 값. 타입 칸은 CTS 타입 · OPC UA 타입, 품질 칸은 STATUS 에러가 건 StatusCode(docs/OPC_UA_SIMULATION_DESIGN.md §9)
+            case 'OPC_UA': return [sdOpcUaCard(p, locks, reg)];
             case 'GENERIC':     return [sdTxCard('fields', 'Generic Fields', p.fields, locks, reg, null)];
             case 'OPC_AGENT':   return [sdOpcCard(p, locks, reg)];
             default:            return null;

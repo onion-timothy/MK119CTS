@@ -41,10 +41,10 @@
 
     /**
      * STATUS 를 걸 수 있는 프로토콜. 노드 품질이 있는 OPC UA 뿐이다.
-     * OPC_UA 프로토콜이 생기면 ErrorValidator.supportsStatus 와 함께 연다.
+     * 노드 품질(StatusCode)이 있는 OPC UA 뿐이다. ErrorValidator.supportsStatus 와 같다.
      */
     function supportsStatus(protocol) {
-        return false;
+        return protocol === 'OPC_UA';
     }
 
     function text(v) {

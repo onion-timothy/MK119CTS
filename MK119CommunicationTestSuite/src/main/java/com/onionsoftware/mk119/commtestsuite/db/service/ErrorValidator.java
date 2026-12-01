@@ -47,11 +47,11 @@ public final class ErrorValidator {
     }
 
     /**
-     * STATUS 를 걸 수 있는 프로토콜. 노드 품질이 있는 OPC UA 뿐이다.
-     * OPC_UA 프로토콜이 생기면 여기와 JS 의 supportsStatus 를 함께 연다(docs/OPC_UA_SIMULATION_DESIGN.md §7.3).
+     * STATUS 를 걸 수 있는 프로토콜. 노드 품질(StatusCode)이 있는 OPC UA 뿐이다(docs/OPC_UA_SIMULATION_DESIGN.md §7.3).
+     * JS 의 supportsStatus 와 같다.
      */
     public static boolean supportsStatus(Protocol protocol) {
-        return false;
+        return protocol == Protocol.OPC_UA;
     }
 
     /** 문제가 없으면 null, 있으면 첫 문제의 문구(영어, 화면에 그대로 보인다) */

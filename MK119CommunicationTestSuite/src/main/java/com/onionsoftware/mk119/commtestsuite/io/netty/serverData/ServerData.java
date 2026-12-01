@@ -581,6 +581,16 @@ public abstract class ServerData {
         return e.code;
     }
 
+    /** 지금 걸린 품질(만료된 것 제외). target → StatusCode. ServerData 화면의 품질 열이 쓴다 */
+    public Map<String, Long> liveStatuses() {
+        long now = System.currentTimeMillis();
+        Map<String, Long> out = new java.util.TreeMap<>();
+        statuses.forEach((k, e) -> {
+            if (now < e.until) out.put(k, e.code);
+        });
+        return out;
+    }
+
     /** 만료된 항목을 제외한 현재 lock 목록. */
     public Set<String> getLockedTargets() {
         long now = System.currentTimeMillis();

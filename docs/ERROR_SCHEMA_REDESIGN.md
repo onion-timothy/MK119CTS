@@ -345,7 +345,7 @@ CLAUDE.md 의 다른 규칙처럼 Java 와 JS 에 같은 규칙을 둔다. 문�
 | 5 | 옮길 수 없는 옛 행 | ERROR 로그만 남기고 지운다(기동 보고 칸은 따로 두지 않음). 남겨 두면 다형 조회가 그 행에서 실패해 목록 전체를 막는다 |
 | 6 | 시뮬레이션을 지울 때 그 값 에러 | 함께 멈추고 지운다. 삭제 확인 창에 `N error(s) on these simulations will also be deleted.` |
 | 7 | `interval` 열 이름 | 그대로. 확률 판정 주기로 계속 쓴다 |
-| 8 | STATUS | **이번에 구현.** SIMULATION + StatusCode(값을 쓰고 hold 동안 잠그며 같은 시간 품질을 건다, OPC UA 설계 §7.4). `ErrorValidator.supportsStatus`·`cts-error-rules.js` 의 `supportsStatus` 가 OPC_UA 프로토콜이 생길 때 열린다 |
+| 8 | STATUS | **이번에 구현.** SIMULATION + StatusCode(값을 쓰고 hold 동안 잠그며 같은 시간 품질을 건다, OPC UA 설계 §7.4). `ErrorValidator.supportsStatus`·`cts-error-rules.js` 의 `supportsStatus` 는 OPC UA 2단계(2026-11-30)에서 OPC_UA 로 열었다 |
 
 ---
 

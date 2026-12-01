@@ -180,14 +180,28 @@ public class ServerDataBridge implements ServerDataListener {
         if (!hasSubscriber(deviceId)) return;
         List<String> sorted = new ArrayList<>(locks);
         Collections.sort(sorted);
-        flushDevice(deviceId, sorted);
+        flushDevice(deviceId, sorted, qualityOf(ioServer));
+    }
+
+    /**
+     * OPC UA 노드의 지금 품질(STATUS 에러, docs/OPC_UA_SIMULATION_DESIGN.md §7.4). Good 이 아닌 노드만, 이름으로.
+     * 품질은 잠금과 같은 시간 동안 걸리므로 잠금 알림에 실어 보낸다. OPC UA 가 아니면 null
+     */
+    private static Map<String, String> qualityOf(IOServer ioServer) {
+        if (!(ioServer.getServerData() instanceof com.onionsoftware.mk119.commtestsuite.io.netty.serverData.OpcUaData)) return null;
+        Map<String, String> out = new LinkedHashMap<>();
+        ioServer.getServerData().liveStatuses().forEach((t, code) -> {
+            com.onionsoftware.mk119.commtestsuite.enums.OpcUaStatus s = com.onionsoftware.mk119.commtestsuite.enums.OpcUaStatus.ofCode(code);
+            out.put(t, s == null ? String.format("0x%08X", code) : s.name());
+        });
+        return out;
     }
 
     @Scheduled(fixedDelay = FLUSH_INTERVAL_MS)
     public void flush() {
         Set<Integer> deviceIds = new LinkedHashSet<>(pending.keySet());
         deviceIds.addAll(pendingTouched.keySet());
-        for (Integer deviceId : deviceIds) flushDevice(deviceId, null);
+        for (Integer deviceId : deviceIds) flushDevice(deviceId, null, null);
     }
 
     /**
@@ -196,7 +210,7 @@ public class ServerDataBridge implements ServerDataListener {
      *
      * @param locks 지금 잠긴 칸 전체. lock 이 바뀌지 않았으면 null
      */
-    private synchronized void flushDevice(int deviceId, List<String> locks) {
+    private synchronized void flushDevice(int deviceId, List<String> locks, Map<String, String> quality) {
         List<Map<String, Object>> changes = drainChanges(deviceId);
         List<List<String>> touched = drainTouched(deviceId);
         if (!hasSubscriber(deviceId)) return;   // 모으는 사이에 창이 닫혔다
@@ -219,6 +233,8 @@ public class ServerDataBridge implements ServerDataListener {
             if (i == 0 && !touched.isEmpty()) batch.put("touched", touched);
             // 바뀐 칸만이 아니라 지금 잠긴 칸 전체. 화면은 이걸로 통째로 바꾼다
             if (i == 0 && locks != null) batch.put("locks", locks);
+            // OPC UA 노드 품질 전체. 화면은 이걸로 품질 열을 통째로 바꾼다
+            if (i == 0 && quality != null) batch.put("quality", quality);
             messagingTemplate.convertAndSend(
                     "/topic/devices/" + deviceId + "/serverdata/events", batch);
         }

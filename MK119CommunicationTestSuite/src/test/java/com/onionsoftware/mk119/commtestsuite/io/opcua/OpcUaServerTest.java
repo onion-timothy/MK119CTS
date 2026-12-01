@@ -173,6 +173,21 @@ class OpcUaServerTest {
     }
 
     @Test
+    void statusErrorQualityReachesTheClientAndExpires() throws Exception {
+        // STATUS 에러(§7.4): 값을 쓰고 잠그는 동안 노드가 고른 StatusCode 를 낸다. 시간이 지나면 Good
+        write("pressure", 4.5);
+        data.applyStatus("s=Boiler1.Pressure", StatusCodes.Uncertain_LastUsableValue, 1);
+        DataValue dv = read("ns=2;s=Boiler1.Pressure");
+        assertEquals(StatusCodes.Uncertain_LastUsableValue, dv.statusCode().value());
+        assertEquals(4.5f, dv.value().value(), "값은 ServerData 그대로");
+        assertEquals(java.util.Collections.singletonMap("ns=2;s=Boiler1.Pressure", StatusCodes.Uncertain_LastUsableValue),
+                data.liveStatuses());
+        Thread.sleep(1100);
+        assertTrue(read("ns=2;s=Boiler1.Pressure").statusCode().isGood());
+        assertTrue(data.liveStatuses().isEmpty());
+    }
+
+    @Test
     void clientWriteChangesServerData() throws Exception {
         StatusCode sc = writeValue("ns=2;s=Boiler1.Temperature", Variant.ofDouble(3.25));
         assertTrue(sc.isGood(), sc.toString());

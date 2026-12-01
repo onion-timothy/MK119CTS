@@ -131,6 +131,25 @@ def run(ctx):
         finally:
             c.close()
 
+        ctx.given('STATUS 에러(Bad_SensorFailure, 값 비움, hold 3초)를 Temperature 에 건다')
+        temp_id = [x['id'] for x in cts.ok('/simulation/simulations/%d' % ua) if x['name'] == 'temp'][0]
+        # 앞 단계의 API 잠금(5초)이 풀린 뒤에 건다. 더 높은 잠금에 막히면 STATUS 는 품질도 걸지 않는다(§7.4)
+        wait(lambda: 'ns=2;s=Line1.Temperature' not in cts.locks(ua), 8)
+        status_err = cts.add_error(ua, 'STATUS', frequency=100, interval=1, simulation_id=temp_id, hold=3,
+                                   status_code='Bad_SensorFailure')
+        c = connect(UA_PORT, '/cts')
+        try:
+            hit = wait(lambda: c.read('ns=2;s=Line1.Temperature').status == 0x808C0000, 5)
+            snap = cts.snapshot(ua)
+            ctx.check(hit and snap['payload'].get('quality', {}).get('ns=2;s=Line1.Temperature') == 'Bad_SensorFailure',
+                      '클라이언트가 노드 품질 Bad_SensorFailure 를 받고 Server Data 에도 실린다',
+                      '%s %s' % (status_name(c.read('ns=2;s=Line1.Temperature').status), snap['payload'].get('quality')))
+            cts.delete_error(status_err)
+            back = wait(lambda: c.read('ns=2;s=Line1.Temperature').status == 0, 6)
+            ctx.check(back, '에러를 지우면 hold 가 끝난 뒤 Good 으로 돌아온다', status_name(c.read('ns=2;s=Line1.Temperature').status))
+        finally:
+            c.close()
+
         ctx.given('DISCONNECT 에러(4초)를 건다')
         eid = cts.add_error(ua, 'DISCONNECT', frequency=100, interval=1, duration=4)
         closed = wait(lambda: not port_open(UA_PORT), 6)
