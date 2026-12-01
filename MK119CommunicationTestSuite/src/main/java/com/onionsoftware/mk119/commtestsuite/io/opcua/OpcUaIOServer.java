@@ -10,13 +10,10 @@ import org.eclipse.milo.opcua.sdk.server.EndpointConfig;
 import org.eclipse.milo.opcua.sdk.server.OpcUaServer;
 import org.eclipse.milo.opcua.sdk.server.OpcUaServerConfig;
 import org.eclipse.milo.opcua.sdk.server.OpcUaServerConfigLimits;
-import org.eclipse.milo.opcua.sdk.server.identity.AnonymousIdentityValidator;
 import org.eclipse.milo.opcua.sdk.server.util.HostnameUtil;
-import org.eclipse.milo.opcua.stack.core.security.SecurityPolicy;
 import org.eclipse.milo.opcua.stack.core.transport.TransportProfile;
 import org.eclipse.milo.opcua.stack.core.types.builtin.LocalizedText;
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UInteger;
-import org.eclipse.milo.opcua.stack.core.types.enumerated.MessageSecurityMode;
 import org.slf4j.LoggerFactory;
 
 import java.net.InetSocketAddress;
@@ -28,7 +25,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
-import static org.eclipse.milo.opcua.sdk.server.OpcUaServerConfig.USER_TOKEN_POLICY_ANONYMOUS;
 import static org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.uint;
 
 /**
@@ -101,6 +97,8 @@ public class OpcUaIOServer extends IOServer {
     private final SimulationService simulationService;
 
     private OpcUaServer milo;
+    /** 보안 묶음(§11). 인증서·신뢰 목록 폴더 감시를 들고 있어 멈출 때 닫는다 */
+    private volatile OpcUaSecurity security;
     private volatile CtsTransport transport;
     private volatile CtsNamespace namespace;
     private volatile boolean started;
@@ -137,33 +135,39 @@ public class OpcUaIOServer extends IOServer {
         String host = device.getHost() == null || device.getHost().trim().isEmpty() ? "0.0.0.0" : device.getHost().trim();
         String path = endpointPathOf(device);
 
+        Set<String> hostnames = advertisedHostnames(host);
+        // 보안·사용자 인증·인증서(§11). None·Anonymous 면 인증서를 만들지 않는다
+        OpcUaSecurity sec = OpcUaSecurity.of(device, runtime.pkiRoot(), hostnames);
+        security = sec;
         Set<EndpointConfig> endpoints = new LinkedHashSet<>();
-        for (String hostname : advertisedHostnames(host)) {
-            endpoints.add(EndpointConfig.newBuilder()
+        for (String hostname : hostnames) {
+            EndpointConfig.Builder b = EndpointConfig.newBuilder()
                     .setTransportProfile(TransportProfile.TCP_UASC_UABINARY)
                     .setBindAddress(host)
                     .setBindPort(device.getPort())
                     .setHostname(hostname)
                     .setPath(path)
-                    .setSecurityPolicy(SecurityPolicy.None)
-                    .setSecurityMode(MessageSecurityMode.None)
-                    .addTokenPolicies(USER_TOKEN_POLICY_ANONYMOUS)
-                    .build());
+                    .setSecurityPolicy(sec.policy)
+                    .setSecurityMode(sec.mode)
+                    .addTokenPolicies(sec.tokenPolicy());
+            if (sec.certificate != null) b.setCertificate(sec.certificate);
+            endpoints.add(b.build());
         }
         int maxSessions = intSetting(device, MAX_SESSIONS, DEFAULT_MAX_SESSIONS);
-        OpcUaServerConfig config = OpcUaServerConfig.builder()
+        org.eclipse.milo.opcua.sdk.server.OpcUaServerConfigBuilder builder = OpcUaServerConfig.builder()
                 .setApplicationUri(applicationUriOf(device))
                 .setProductUri("urn:onionsoftware:cts")
                 .setApplicationName(LocalizedText.english("CTS " + device.getName()))
                 .setEndpoints(endpoints)
-                .setIdentityValidator(AnonymousIdentityValidator.INSTANCE)
+                .setIdentityValidator(sec.identityValidator())
                 .setLimits(new OpcUaServerConfigLimits() {
                     @Override
                     public UInteger getMaxSessions() {
                         return uint(maxSessions);
                     }
-                })
-                .build();
+                });
+        if (sec.certificateManager != null) builder.setCertificateManager(sec.certificateManager);
+        OpcUaServerConfig config = builder.build();
 
         runtime.beforeStart();
         milo = new OpcUaServer(config, profile -> transport = new CtsTransport(this));
@@ -288,6 +292,9 @@ public class OpcUaIOServer extends IOServer {
             }
         }
         if (transport != null) transport.releaseHeld();
+        OpcUaSecurity sec = security;
+        security = null;
+        if (sec != null) sec.close();
         runtime.stopped(this);
         if (wasStarted) {
             LoggerFactory.getLogger("io").info("OPC UA server stopped for device {}({}).", getDevice().getName(), getDevice().getId());
@@ -392,6 +399,8 @@ public class OpcUaIOServer extends IOServer {
         if (!"0.0.0.0".equals(bindHost)) return Collections.singleton(bindHost);
         Set<String> out = new LinkedHashSet<>();
         out.add(HostnameUtil.getHostname());
+        // 같은 PC 의 클라이언트가 localhost 로 붙어도 인증서 SAN 과 맞게 둔다
+        out.add("localhost");
         out.addAll(HostnameUtil.getHostnames("0.0.0.0", true, false));
         return out;
     }

@@ -4,9 +4,11 @@ OPC UA 장비 하나가 Milo 서버 하나다. Simulation target 하나가 Varia
 게이트웨이는 하위 장비(Modbus 등)의 target 을 노드로 내고, 같은 값을 장비 프로토콜과 OPC UA 두 길로 읽을 수 있다.
 클라이언트는 표준 라이브러리로 짠 최소 구현(opcua_min.py)이다. 설계: docs/OPC_UA_SIMULATION_DESIGN.md §12.3
 """
+import base64
 import socket
 import struct
 import time
+import urllib.request
 
 import cts
 from opcua_min import UaClient, UaError, status_name
@@ -16,6 +18,8 @@ NAME = 'OPC UA 노드와 게이트웨이'
 UA_PORT = cts.PORT_BASE + 280
 MB_PORT = cts.PORT_BASE + 281
 GW_PORT = cts.PORT_BASE + 282
+SEC_PORT = cts.PORT_BASE + 283
+USR_PORT = cts.PORT_BASE + 284
 
 
 def fc3(port, addr, count, unit=1):
@@ -61,7 +65,7 @@ def wait(cond, seconds):
 
 
 def run(ctx):
-    ua = mb = gw = None
+    ua = mb = gw = sec = usr = None
     try:
         # ── 자기 노드 ───────────────────────────────────────────────
         ctx.given('OPC UA 장비(path /cts)에 SEQUENCE Double, STATIC Int32(stopOnControl 10), Read only UInt16 노드를 둔다')
@@ -157,6 +161,45 @@ def run(ctx):
         reopened = wait(lambda: port_open(UA_PORT), 8)
         ctx.check(closed and reopened, '포트가 닫혔다가 에러가 풀리면 다시 열린다', 'closed=%s reopened=%s' % (closed, reopened))
 
+        # ── 보안(3단계) ────────────────────────────────────────────
+        # 이 클라이언트는 암호화를 못 한다. 보안이 걸린 길이 보안 없는 접속을 막는지만 본다(암호화 접속은 OpcUaSecurityTest)
+        ctx.given('보안 장비(Basic256Sha256 Sign & Encrypt, 사용자 cts)와 None·사용자 인증 장비를 만들고 보안·인증 없이 붙어 본다')
+        sec = cts.add_device(cts.PREFIX + 's28sec', SEC_PORT, protocol='OPC_UA', settings={
+            'securityPolicy': 'Basic256Sha256_SignAndEncrypt', 'userName': 'cts', 'userPassword': 'secret'})['id']
+        usr = cts.add_device(cts.PREFIX + 's28usr', USR_PORT, protocol='OPC_UA', settings={
+            'userName': 'cts', 'userPassword': 'secret'})['id']
+        wait(lambda: port_open(SEC_PORT) and port_open(USR_PORT), 10)
+        try:
+            connect(SEC_PORT, tries=1).close()
+            got = 'connected'
+        except UaError as e:
+            got = status_name(e.status)
+        except Exception as e:
+            got = type(e).__name__
+        ctx.check(got != 'connected', '보안 엔드포인트만 있는 장비에는 None 세션을 열 수 없다', got)
+        try:
+            connect(USR_PORT, tries=1).close()
+            got = 'connected'
+        except UaError as e:
+            got = status_name(e.status)
+        ctx.check(got != 'connected', '사용자 인증 장비는 Anonymous 를 거절한다', got)
+
+        ctx.given('보안 장비의 인증서를 내려받는다: GET /api/devices/{id}/opcua/certificate?format=der|pem, …/info')
+        with urllib.request.urlopen(cts.API + '/devices/%d/opcua/certificate?format=der' % sec, timeout=10) as f:
+            der, disposition = f.read(), f.headers.get('Content-Disposition', '')
+        status, pem = cts.api('/devices/%d/opcua/certificate?format=pem' % sec, raw=True)
+        info = cts.ok('/devices/%d/opcua/certificate/info' % sec)
+        b64 = ''.join(l for l in pem.splitlines() if not l.startswith('-----'))
+        ctx.check(der[:1] == b'\x30' and 'cts-%ss28sec.der' % cts.PREFIX in disposition
+                  and pem.startswith('-----BEGIN CERTIFICATE-----') and base64.b64decode(b64) == der,
+                  'DER 파일과 같은 내용의 PEM 을 준다(공개 인증서만)', '%d bytes, %s' % (len(der), disposition))
+        ctx.check(info.get('applicationUri') == 'urn:onionsoftware:cts:server:%ss28sec' % cts.PREFIX
+                  and len(info.get('thumbprint', '')) == 40 and 'localhost' in info.get('dnsNames', []),
+                  '정보에 applicationUri·SHA-1 thumbprint·SAN(localhost 포함)이 있다', info)
+        status, body = cts.api('/devices/%d/opcua/certificate' % ua)
+        ctx.check(status == 404 and 'Security or User name' in str(body),
+                  '보안·사용자 인증이 없는 장비는 인증서가 없다(404)', '%s %s' % (status, body))
+
         # ── 게이트웨이 ──────────────────────────────────────────────
         ctx.given('Modbus 장비(3_10 UI32CB stopOnControl 30, 4_20 SI16AB)와 그것을 하위 장비로 품은 OPC UA 게이트웨이를 만든다')
         mb = cts.add_device(cts.PREFIX + 's28mb', MB_PORT, settings=cts.modbus_settings())['id']
@@ -208,6 +251,6 @@ def run(ctx):
         finally:
             g.close()
     finally:
-        for d in (gw, mb, ua):
+        for d in (gw, mb, ua, sec, usr):
             if d:
                 cts.delete_device_tree(d)

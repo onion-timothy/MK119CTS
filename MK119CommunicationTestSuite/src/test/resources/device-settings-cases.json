@@ -515,6 +515,50 @@
         "Namespace URI cannot start with \"urn:onionsoftware:cts:server:\". That name belongs to the server itself.",
         "Max sessions must be a whole number from 1 to 1000."
       ]
+    },
+    {
+      "name": "opc ua secure with user",
+      "protocol": "OPC_UA",
+      "cs": {
+        "securityPolicy": "Basic256Sha256_SignAndEncrypt",
+        "clientCertificates": "trustList",
+        "userName": "cts",
+        "userPassword": "secret"
+      },
+      "expect": []
+    },
+    {
+      "name": "opc ua unknown security and certificate mode",
+      "protocol": "OPC_UA",
+      "cs": {
+        "securityPolicy": "Basic128Rsa15",
+        "clientCertificates": "always"
+      },
+      "expect": [
+        "Security must be None, Basic256Sha256 · Sign or Basic256Sha256 · Sign & Encrypt.",
+        "Client certificates must be Accept all or Trusted only."
+      ]
+    },
+    {
+      "name": "opc ua user without password",
+      "protocol": "OPC_UA",
+      "cs": {
+        "userName": "cts",
+        "userPassword": " "
+      },
+      "expect": [
+        "Password cannot be empty when a user name is set."
+      ]
+    },
+    {
+      "name": "opc ua password without user",
+      "protocol": "OPC_UA",
+      "cs": {
+        "userPassword": "secret"
+      },
+      "expect": [
+        "User name cannot be empty when a password is set."
+      ]
     }
   ],
   "_aboutMembers": "게이트웨이 하위 장비 검사(OPC UA 설계 §10.4). devices 는 지금 있는 장비, previous 는 이미 저장된 하위 장비 id. expect 는 첫 문제(없으면 null).",

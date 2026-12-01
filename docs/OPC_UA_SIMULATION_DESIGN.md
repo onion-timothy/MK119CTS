@@ -1,8 +1,8 @@
 # OPC UA 시뮬레이션 — 사전 조사와 설계
 
-> 상태: **1·2단계 구현됨 (2026-11-30, 미커밋)**. 설계안 2026-11-25, 2026-11-26 Milo 1.1.8 기준으로 개정·게이트웨이 하위 장비 노드 추가·§13 결정 반영.
+> 상태: **1·2단계 구현·커밋(2026-12-01), 3단계(보안) 구현됨(2026-12-01, 미커밋)**. 설계안 2026-11-25, 2026-11-26 Milo 1.1.8 기준으로 개정·게이트웨이 하위 장비 노드 추가·§13 결정 반영.
 > §13 은 모두 정했다(2026-11-26, 8·13번은 2026-11-30 수정. 8번의 저장은 에러 스키마 개편으로. 10번 `advertisedHost` 는 2026-11-30 에 두지 않기로 했다).
-> 구현하며 설계와 달라진 것과 확인한 것은 §17 에 적는다. 3단계(보안)·4단계(모델)는 아직이다.
+> 구현하며 설계와 달라진 것과 확인한 것은 §17 에 적는다. 4단계(모델)는 아직이다.
 >
 > 개정 배경: 운영 런타임이 Java 17·Spring Boot 2.7.18·Netty 4.1.141 로 바뀌었다(3.0.0, `docs/JDK17_NETTY_UPGRADE_PLAN.md`).
 > 그래서 Java 8 용 Milo 0.6.16 대신 1.1.8 을 쓴다. 1.1.8 의 동작 일부는 CTS 와 같은 classpath 에서 스파이크로 확인했다(§2.5, 결과는 `logs/upgrade/6-opcua-doc/`).
@@ -747,8 +747,9 @@ STATUS 는 자기 테이블 `error_status`(simulation_id, value NULL 허용, hol
 | `namespaceUri` | Namespace URI | optional. 서버 applicationUri 와 같으면 안 된다 | 1 | 비우면 `urn:onionsoftware:cts:<장비 이름>`. 서버 applicationUri 는 칸 없이 `urn:onionsoftware:cts:server:<장비 이름>` 로 고정한다(둘이 같으면 노드가 ns=1 로 간다, §2.5) |
 | `maxSessions` | Max sessions | optional, 1~1000 | 1 | 비우면 100(Milo 기본값). 넘으면 `Bad_TooManySessions` |
 | `historySize` | History size | optional, 0~10000 | 1 | 노드당 이력 표본 수(§6.7). 0 이면 이력을 끈다. 비울 때의 기본값은 0단계 힙 측정 뒤 정한다 |
-| `securityPolicy` | Security | options | 3 | None / Basic256Sha256 Sign / Basic256Sha256 SignAndEncrypt |
-| `userName`, `userPassword` | User name / Password | optional | 3 | 비우면 Anonymous 만 |
+| `securityPolicy` | Security | optional, options | 3 | `None`(비우면) / `Basic256Sha256_Sign` / `Basic256Sha256_SignAndEncrypt`. 엔드포인트는 고른 것 하나 |
+| `clientCertificates` | Client certificates | optional, options | 3 | `accept`(비우면, 모두 수락) / `trustList`(trusted/certs 에 있는 것만) |
+| `userName`, `userPassword` | User name / Password | optional, 둘 다 있거나 둘 다 없거나 | 3 | 비우면 Anonymous 만. 두면 UserName 만(Anonymous 거절) |
 
 - `PROTOCOLS.OPC_UA = { text: 'OPC UA', transports: ['TCP'], port: { TCP: 4840 }, note: 'OPC UA server (opc.tcp). Each simulation target is a variable node.' }`
 - `PROTOCOL_ORDER` 끝과 `ApiController.TRANSPORT_PROTOCOLS` 의 TCP 집합에 `OPC_UA` 를 넣는다.
@@ -1080,3 +1081,17 @@ Milo 를 넣어도 Netty·Guava 버전은 바뀌지 않는다(§2.4). 그래도 
 - `./gradlew build` 297건, `dbTest` 두 DB, JS 사례(장비 설정 54/54, 에러 56/56) 통과. testkit 전체 29개 시나리오: 345건 중 344건 통과(s28 21건 포함). 실패한 s17 은 이번 변경(`GroupService.deleteGroup` 이 지연 로딩 목록을 트랜잭션 밖에서 만짐) 때문이었고, 고친 뒤 s17 을 단독으로 다시 돌려 통과했다.
 - 헤드리스 Chrome: 장비 편집기(설정 칸·Member devices), 시뮬레이션 편집기(Read only), Server Data(노드·하위 장비 줄·Quality 열이 STATUS 동안 나왔다가 풀림), 에러 편집기(OPC UA 장비에만 STATUS).
 - 남은 0단계 확인: UaExpert·MK119 실물로 Browse·Read·Subscribe·Write(§14).
+
+### 17.4 3단계 보안 (2026-12-01)
+
+| 자리 | 구현 |
+|---|---|
+| 엔드포인트 | `securityPolicy` 하나만 연다. 보안을 고르면 None 엔드포인트를 두지 않는다 — Milo 가 None 채널의 discovery 서비스(GetEndpoints)는 받아 주므로 클라이언트가 목록을 볼 수 있다. 설계의 "None + 보안" 대신 실제 보안 장비처럼 보안만 두었다 |
+| 사용자 | `userName`·`userPassword` 를 두면 UserName 만 받는다. 토큰 정책은 Milo 의 `USER_TOKEN_POLICY_USERNAME`(비밀번호를 서버 인증서로 Basic256Sha256 암호화) — None 엔드포인트에서도 비밀번호가 평문으로 오가지 않는다. 그래서 사용자 인증을 켜면 인증서를 만든다 |
+| 인증서 | `OpcUaSecurity`. 보안 엔드포인트나 사용자 인증이 있을 때만 `pki/opcua/<장비 id>/` 에 만든다(`application.pfx`, `trusted/`·`issuer/`·`rejected/`). 자체 서명, SAN 은 applicationUri + 광고 hostname(0.0.0.0 이면 `localhost` 도). 장비 이름·주소·유효기간이 맞지 않으면 다시 만든다. 장비를 지우면 폴더도 지운다 |
+| 클라이언트 인증서 | `accept` 는 모두 받고 처음 보는 인증서를 INFO 로 남긴다. `trustList` 는 Milo `DefaultServerCertificateValidator` — 처음 보는 것은 `rejected/` 에 남고, `trusted/certs/` 로 옮기면 폴더 감시가 다시 읽어 받는다 |
+| 읽기 전용 응답 변환(§17.2) | 그대로 둔다. 사용자별 권한(역할)을 두지 않아 UserName 에서도 UserAccessLevel = AccessLevel 이다 |
+| 인증서 내려받기 | `GET /api/devices/{id}/opcua/certificate?format=der\|pem`(`cts-<장비 이름>.der/.pem`), `…/info`(subject·SHA-1 thumbprint·유효기간·SAN). 장비 편집기의 "Device certificate" 줄. 공개 인증서만 준다 — `application.pfx`(개인키)는 내보내지 않는다. 클라이언트 신뢰 목록(OPC UA PKI `trusted/certs`, Java cacerts, OS 저장소)에 넣는 용도 |
+| 받지 않는 것 | Basic128Rsa15, X509 사용자 토큰, 사용자별 권한, 바깥에서 만든 인증서를 장비 인증서로 쓰기 |
+
+확인: `OpcUaSecurityTest`(Milo 클라이언트가 자기 인증서로 SignAndEncrypt·Sign 에 붙음 — GetEndpoints 에 보안 엔드포인트만, 맞는 사용자 통과·틀린 비밀번호·Anonymous 거절, 신뢰 목록 거절 → trusted 로 옮긴 뒤 통과, 장비 이름 변경 시 인증서 갱신), 장비 설정 공용 사례(58/58), testkit s28(보안 장비에 None 세션 `Bad_SecurityPolicyRejected`, 사용자 인증 장비에 Anonymous `Bad_IdentityTokenInvalid`), 헤드리스 Chrome 편집기.

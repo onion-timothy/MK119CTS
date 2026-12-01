@@ -39,6 +39,9 @@ public final class DeviceSettingsValidator {
         /** 이것으로 시작하면 안 된다 */
         String notPrefix;
         String notPrefixMessage;
+        /** 이 칸이 비었는데 다른 칸(requiredWith)이 차 있으면 문제다 */
+        String requiredWith;
+        String requiredWithMessage;
 
         Field(String key, String label) { this.key = key; this.label = label; }
         Field range(long min, long max) { this.min = min; this.max = max; return this; }
@@ -47,6 +50,7 @@ public final class DeviceSettingsValidator {
         Field optional() { this.optional = true; return this; }
         Field match(String regex, String message) { this.match = Pattern.compile(regex); this.matchMessage = message; return this; }
         Field notPrefix(String prefix, String message) { this.notPrefix = prefix; this.notPrefixMessage = message; return this; }
+        Field requiredWith(String otherKey, String message) { this.requiredWith = otherKey; this.requiredWithMessage = message; return this; }
     }
 
     /** 프로토콜 정의를 가리키는 프로토콜 (cts-device-form.js 의 PROTOCOLS[].definition). GENERIC 은 반드시, RCU 는 RS 를 쓸 때만 */
@@ -101,7 +105,17 @@ public final class DeviceSettingsValidator {
                         .notPrefix("urn:onionsoftware:cts:server:",
                                 "Namespace URI cannot start with \"urn:onionsoftware:cts:server:\". That name belongs to the server itself."),
                 new Field("maxSessions", "Max sessions").range(1, 1000).optional(),
-                new Field("historySize", "History size").range(0, 10000).optional()));
+                new Field("historySize", "History size").range(0, 10000).optional(),
+                // 3단계 보안(§11). 비우면 None·모두 수락. 사용자 이름과 비밀번호는 함께 둔다
+                new Field("securityPolicy", "Security").optional().options(new String[]{"None", "None"},
+                        new String[]{"Basic256Sha256_Sign", "Basic256Sha256 · Sign"},
+                        new String[]{"Basic256Sha256_SignAndEncrypt", "Basic256Sha256 · Sign & Encrypt"}),
+                new Field("clientCertificates", "Client certificates").optional().options(new String[]{"accept", "Accept all"},
+                        new String[]{"trustList", "Trusted only"}),
+                new Field("userName", "User name").optional()
+                        .requiredWith("userPassword", "User name cannot be empty when a password is set."),
+                new Field("userPassword", "Password").optional()
+                        .requiredWith("userName", "Password cannot be empty when a user name is set.")));
     }
 
     private static final Pattern WHOLE = Pattern.compile("^-?\\d+$");
@@ -122,6 +136,9 @@ public final class DeviceSettingsValidator {
         List<String> out = new ArrayList<>();
         for (Field f : SETTINGS.getOrDefault(protocol, Collections.emptyList())) {
             String m = problemOf(f, cs.get(f.key));
+            if (m == null && f.requiredWith != null && blank(cs.get(f.key)) && !blank(cs.get(f.requiredWith))) {
+                m = f.requiredWithMessage;
+            }
             if (m != null) out.add(m);
         }
         if (DEFINITION_PROTOCOLS.contains(protocol)) definitionProblems(protocol, cs, out);
@@ -178,6 +195,10 @@ public final class DeviceSettingsValidator {
         String t = js(raw).trim();
         if (!WHOLE.matcher(t).matches() || t.length() > 9) return null;
         return Integer.valueOf(t);
+    }
+
+    private static boolean blank(Object v) {
+        return v == null || js(v).trim().isEmpty();
     }
 
     /** 비어 있으면 빈 설정, JSON 객체 글자면 풀어서, 그 밖이면 null — batchAddDevices 의 settingsOf */

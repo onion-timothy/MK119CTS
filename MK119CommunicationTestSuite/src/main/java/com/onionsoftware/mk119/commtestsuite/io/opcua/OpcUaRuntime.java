@@ -63,6 +63,22 @@ public class OpcUaRuntime {
     @Autowired(required = false)
     @Lazy
     private IOServerInstances ioServerInstances;
+    /** 장비 인증서 폴더(§11). 작업 디렉터리(모듈) 아래 pki/opcua — logs/ 와 같은 자리다. 시험은 임시 폴더로 바꾼다 */
+    private volatile java.nio.file.Path pkiRoot = java.nio.file.Paths.get("pki", "opcua").toAbsolutePath();
+
+    public java.nio.file.Path pkiRoot() {
+        return pkiRoot;
+    }
+
+    public void setPkiRoot(java.nio.file.Path pkiRoot) {
+        this.pkiRoot = pkiRoot;
+    }
+
+    /** 저장된 장비 인증서(공개 인증서). 없으면 null. REST 내려받기가 쓴다 */
+    public java.security.cert.X509Certificate deviceCertificate(int deviceId) throws Exception {
+        return OpcUaSecurity.storedCertificate(pkiRoot, deviceId);
+    }
+
     /** 시험용: 장비 id → 서버. 없으면 IOServerInstances 를 본다 */
     private volatile Function<Integer, IOServer> serverLookup;
 
@@ -175,6 +191,15 @@ public class OpcUaRuntime {
      */
     public void onDeviceDeleted(int deviceId) {
         deleted.add(deviceId);
+        // 그 장비의 인증서·신뢰 목록(§11). 장비 id 는 다시 쓰이지 않으므로 남겨 둘 까닭이 없다
+        java.nio.file.Path dir = pkiRoot.resolve(String.valueOf(deviceId));
+        if (java.nio.file.Files.isDirectory(dir)) {
+            try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(dir)) {
+                walk.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            } catch (java.io.IOException e) {
+                LoggerFactory.getLogger("io").warn("Could not delete OPC UA certificates of device {} ({}).", deviceId, dir, e);
+            }
+        }
         if (!gatewaysOf(deviceId).isEmpty()) {
             LoggerFactory.getLogger("io").info("Device {} was deleted. Its nodes on OPC UA gateway(s) now report Bad_ConfigurationError.", deviceId);
         }

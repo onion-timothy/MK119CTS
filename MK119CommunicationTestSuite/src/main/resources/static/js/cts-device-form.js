@@ -56,6 +56,7 @@
      *   optional: 빈 칸을 허용한다. 값이 있을 때만 나머지 규칙을 본다
      *   match   : 값이 맞아야 하는 꼴 [정규식, 틀렸을 때의 문구]
      *   notPrefix: 이것으로 시작하면 안 된다 [접두어, 문구]
+     *   requiredWith: 이 칸이 비었는데 다른 칸이 차 있으면 문제다 [다른 칸 key, 문구]
      */
     const SETTINGS = {
         MODBUS: [
@@ -115,6 +116,16 @@
                           'Namespace URI cannot start with "urn:onionsoftware:cts:server:". That name belongs to the server itself.'] },
             { key: 'maxSessions', id: 'ua-sessions', label: 'Max sessions', min: 1, max: 1000, optional: true },
             { key: 'historySize', id: 'ua-history', label: 'History size', min: 0, max: 10000, optional: true },
+            // 3단계 보안(§11). 비우면 None·모두 수락. 사용자 이름과 비밀번호는 함께 둔다
+            { key: 'securityPolicy', id: 'ua-security', label: 'Security', optional: true,
+              options: [{ v: 'None', t: 'None' }, { v: 'Basic256Sha256_Sign', t: 'Basic256Sha256 · Sign' },
+                        { v: 'Basic256Sha256_SignAndEncrypt', t: 'Basic256Sha256 · Sign & Encrypt' }] },
+            { key: 'clientCertificates', id: 'ua-client-certs', label: 'Client certificates', optional: true,
+              options: [{ v: 'accept', t: 'Accept all' }, { v: 'trustList', t: 'Trusted only' }] },
+            { key: 'userName', id: 'ua-user', label: 'User name', optional: true,
+              requiredWith: ['userPassword', 'User name cannot be empty when a password is set.'] },
+            { key: 'userPassword', id: 'ua-password', label: 'Password', optional: true,
+              requiredWith: ['userName', 'Password cannot be empty when a user name is set.'] },
         ],
     };
 
@@ -185,8 +196,12 @@
     /** 이 프로토콜의 설정 칸 문제를 칸 순서대로. 편집기는 첫 것만 알린다 */
     function problems(protocol, cs) {
         const out = [];
+        const blank = v => v == null || String(v).trim() === '';
         (SETTINGS[protocol] || []).forEach(function (s) {
-            const message = problemOf(s, cs ? cs[s.key] : null);
+            let message = problemOf(s, cs ? cs[s.key] : null);
+            if (!message && s.requiredWith && blank(cs ? cs[s.key] : null) && !blank(cs ? cs[s.requiredWith[0]] : null)) {
+                message = s.requiredWith[1];
+            }
             if (message) out.push({ key: s.key, id: s.id, message: message });
         });
         return out;

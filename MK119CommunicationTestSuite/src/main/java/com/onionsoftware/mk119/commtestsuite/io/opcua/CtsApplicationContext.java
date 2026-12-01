@@ -98,9 +98,9 @@ class CtsApplicationContext implements ServerApplicationContext {
     /**
      * 읽기 전용 노드에 쓴 결과를 Bad_NotWritable 로 낸다(§6.6).
      * <p>
-     * Milo 는 AccessLevel 보다 UserAccessLevel 을 먼저 보고 Bad_UserAccessDenied 로 거절한다. 1단계는 Anonymous 하나뿐이고
-     * 사용자별 권한이 없어 UserAccessLevel 이 곧 AccessLevel 이다. 그래서 Value 쓰기의 Bad_UserAccessDenied 는 "노드가 읽기 전용" 이란 뜻이고,
-     * 장비의 성질을 알리는 표준 코드로 바꾼다. 사용자 인증(3단계)을 넣으면 이 변환을 다시 본다.
+     * Milo 는 AccessLevel 보다 UserAccessLevel 을 먼저 보고 Bad_UserAccessDenied 로 거절한다. CTS 는 사용자별 권한(역할)을 두지 않아
+     * Anonymous 든 UserName(3단계)이든 UserAccessLevel 이 곧 AccessLevel 이다. 그래서 Value 쓰기의 Bad_UserAccessDenied 는
+     * "노드가 읽기 전용" 이란 뜻이고, 장비의 성질을 알리는 표준 코드로 바꾼다. 사용자별 권한을 넣게 되면 이 변환을 다시 본다.
      */
     private static UaResponseMessageType notWritable(UaResponseMessageType response) {
         if (!(response instanceof WriteResponse)) return response;

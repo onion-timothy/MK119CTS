@@ -174,6 +174,7 @@
             $('#proto-note').text(info.note || '');
 
             $('#ua-members-group').toggle(p === 'OPC_UA');
+            $('#ua-cert-group').toggle(p === 'OPC_UA' && !!device);
 
             $('.ed-body').toggleClass('has-definition', !!info.definition);
             $('#definition-card').toggle(!!info.definition);
@@ -297,6 +298,23 @@
                 el.append(o);
             });
             CtsSelect.mount(el, { plugins: ['remove_button', 'dropdown_input'], maxItems: null, closeAfterSelect: false });
+        }
+
+        /** 장비 인증서 정보와 내려받기 링크(§11). 아직 없으면 언제 생기는지 알린다 */
+        function loadCertificate() {
+            if (!device || device.protocol !== 'OPC_UA') return;
+            const base = '/api/devices/' + device.id + '/opcua/certificate';
+            $('#ua-cert-der').attr('href', base + '?format=der');
+            $('#ua-cert-pem').attr('href', base + '?format=pem');
+            $.getJSON(base + '/info').done(function (c) {
+                const until = String(c.notAfter || '').slice(0, 10);
+                $('#ua-cert-info').text(c.subject + ' · SHA-1 ' + c.thumbprint + ' · valid until ' + until);
+                $('#ua-cert-links').removeClass('d-none').addClass('d-flex');
+            }).fail(function (xhr) {
+                const r = xhr.responseJSON;
+                $('#ua-cert-info').text(r && r.error ? r.error : 'Certificate is not available (' + xhr.status + ').');
+                $('#ua-cert-links').removeClass('d-flex').addClass('d-none');
+            });
         }
 
         function loadMembers() {
@@ -441,6 +459,7 @@
                 refreshChecks();
             });
             $.when(devicesLoaded, loadMembers()).always(renderMembers);
+            loadCertificate();
 
             $p.on('change', applyProtocol);
             $('#transport').on('change', applyEndpoint);
@@ -551,6 +570,20 @@
                                 <div class="ed-note" id="proto-note"></div>
 
                                 <th:block th:replace="~{fragments/device-form :: settings}"></th:block>
+
+                                <!-- OPC UA 장비 인증서 내려받기(§11). 공개 인증서만 — 클라이언트 신뢰 목록에 넣는다. 저장된 장비에서만 보인다 -->
+                                <div class="mt-3" id="ua-cert-group" style="display:none">
+                                    <label class="form-label">Device certificate</label>
+                                    <div class="ed-note" id="ua-cert-info"></div>
+                                    <div class="d-flex gap-2 mt-1" id="ua-cert-links">
+                                        <a class="btn btn-sm btn-outline-secondary" id="ua-cert-der" href="#"><i class="fas fa-download me-1"></i>.der</a>
+                                        <a class="btn btn-sm btn-outline-secondary" id="ua-cert-pem" href="#"><i class="fas fa-download me-1"></i>.pem</a>
+                                    </div>
+                                    <small class="form-hint">
+                                        Public certificate only. Import it into the client's trust list
+                                        (OPC UA PKI trusted/certs, Java cacerts or the OS certificate store).
+                                    </small>
+                                </div>
 
                                 <!-- OPC UA 게이트웨이의 하위 장비(docs/OPC_UA_SIMULATION_DESIGN.md §4.5·§8.2). 저장은 장비 설정이 아니라 테이블이다 -->
                                 <div class="mt-2" id="ua-members-group" style="display:none">

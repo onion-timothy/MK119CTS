@@ -192,6 +192,29 @@
                 <label class="form-label" for="ua-history">History size</label>
                 <input type="text" class="form-control" id="ua-history" inputmode="numeric" placeholder="Per node. 0 = off, blank = 1000">
             </div>
+            <!-- 3단계 보안(docs/OPC_UA_SIMULATION_DESIGN.md §11). 인증서는 pki/opcua/<장비 id>/ 에 만든다 -->
+            <div class="col-6">
+                <label class="form-label" for="ua-security">Security</label>
+                <select class="form-select" id="ua-security"></select>
+            </div>
+            <div class="col-6">
+                <label class="form-label" for="ua-client-certs">Client certificates</label>
+                <select class="form-select" id="ua-client-certs"></select>
+            </div>
+            <div class="col-6">
+                <label class="form-label" for="ua-user">User name</label>
+                <input type="text" class="form-control" id="ua-user" autocomplete="off" placeholder="Blank = Anonymous">
+            </div>
+            <div class="col-6">
+                <label class="form-label" for="ua-password">Password</label>
+                <input type="password" class="form-control" id="ua-password" autocomplete="new-password">
+            </div>
+            <div class="col-12">
+                <small class="form-hint">
+                    The device certificate is created in pki/opcua/&lt;device id&gt;/. With "Trusted only", a new client
+                    certificate is saved to rejected/ — move it to trusted/certs/ to allow it.
+                </small>
+            </div>
         </div>
     </div>
 </th:block>

@@ -46,6 +46,7 @@ STATUS = {
     0x803C0000: 'Bad_OutOfRange', 0x80890000: 'Bad_ConfigurationError', 0x80310000: 'Bad_NoCommunication',
     0x80050000: 'Bad_CommunicationError', 0x801F0000: 'Bad_UserAccessDenied', 0x800A0000: 'Bad_Timeout',
     0x80560000: 'Bad_TooManySessions', 0x808C0000: 'Bad_SensorFailure', 0x40900000: 'Uncertain_LastUsableValue',
+    0x80550000: 'Bad_SecurityPolicyRejected', 0x80200000: 'Bad_IdentityTokenInvalid', 0x80210000: 'Bad_IdentityTokenRejected',
 }
 
 DataValue = namedtuple('DataValue', 'value vtype status source_ts')

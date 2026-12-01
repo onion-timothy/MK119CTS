@@ -5,3 +5,6 @@ MK119CommunicationTestSuite/logs/
 # Python
 __pycache__/
 *.pyc
+
+# OPC UA 장비 인증서·신뢰 목록(장비마다 자동으로 만든다)
+MK119CommunicationTestSuite/pki/
