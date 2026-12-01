@@ -5,7 +5,7 @@ plugins {
 }
 
 group = 'com.onionsoftware.mk119.commtestsuite'
-version = '3.0.0'
+version = '3.1.0'
 
 // 운영 런타임은 Java 17 이다. OPC UA 에 쓸 Milo 1.x 가 17 이상이다 — docs/JDK17_NETTY_UPGRADE_PLAN.md
 // toolchain 을 고정하지 않으면 gradle 을 띄운 JVM 이 그대로 쓰여, 같은 코드가 JVM 마다 다르게 동작한다
