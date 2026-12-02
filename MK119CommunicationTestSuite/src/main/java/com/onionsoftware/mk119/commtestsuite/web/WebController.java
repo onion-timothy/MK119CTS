@@ -194,6 +194,17 @@ public class WebController {
         return "serverdata";
     }
 
+    /** 저장이 실패했을 때 돌아갈 장비. 본문을 다시 읽지 못하면 null */
+    private static Integer savedDeviceId(String simulationJson) {
+        try {
+            com.fasterxml.jackson.databind.JsonNode n = new com.fasterxml.jackson.databind.ObjectMapper().readTree(simulationJson);
+            com.fasterxml.jackson.databind.JsonNode id = n.path("device").path("id");
+            return id.isNumber() ? id.asInt() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     @RequestMapping(value = "/saveSimulation", method = org.springframework.web.bind.annotation.RequestMethod.POST)
     public String saveSimulation(@RequestParam("simulationJson") String simulationJson,
                                  org.springframework.web.servlet.mvc.support.RedirectAttributes redirect) {
@@ -205,7 +216,8 @@ public class WebController {
             // 이 경로만 빠져 있으면 UI 로는 잘못된 target 이 그대로 등록된다.
             if (simulation.getDevice() != null) {
                 Device simulationDevice = deviceService.selectDevice(simulation.getDevice().getId());
-                String targetError = simulationTargetValidator.validate(simulationDevice, simulation);
+                String targetError = simulationService.duplicateNameError(simulation, simulationDevice);
+                if (targetError == null) targetError = simulationTargetValidator.validate(simulationDevice, simulation);
                 if (targetError == null) targetError = simulationService.duplicateTagError(simulation, simulationDevice);
                 if (targetError != null) {
                     redirect.addFlashAttribute("saveError", targetError);
@@ -220,8 +232,11 @@ public class WebController {
             }
             return "redirect:/simulations?simulation=" + simulation.getId();
         } catch (Exception e) {
-            e.printStackTrace();
-            return "redirect:/simulations";
+            // 화면에 알리고 그 장비의 목록으로 돌아간다. 예전에는 알림 없이 /simulations 첫 화면으로 돌아갔다
+            org.slf4j.LoggerFactory.getLogger("api").error("Saving a simulation failed.", e);
+            redirect.addFlashAttribute("saveError", "The simulation could not be saved. See the server log for details.");
+            Integer deviceId = savedDeviceId(simulationJson);
+            return deviceId == null ? "redirect:/simulations" : "redirect:/simulations?device=" + deviceId;
         }
     }
 }

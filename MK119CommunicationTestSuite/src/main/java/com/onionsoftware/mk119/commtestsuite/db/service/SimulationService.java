@@ -390,6 +390,22 @@ public class SimulationService {
      *
      * @return 이미 있으면 오류 메시지, 아니면 null
      */
+    /**
+     * 같은 장비에 같은 이름의 Simulation 이 있는지. DB 의 (name, device_id) UNIQUE 는 두 DB 모두 대소문자를 가리지 않으므로
+     * 여기서도 가리지 않는다. 검사하지 않으면 저장이 DB 오류로 실패하고, 편집기는 알림 없이 목록으로 돌아갔다.
+     */
+    public String duplicateNameError(Simulation simulation, Device device) {
+        if (simulation == null || device == null || simulation.getName() == null) return null;
+        String name = simulation.getName().trim();
+        for (Simulation other : selectSimulationsByDeviceId(device.getId())) {
+            if (simulation.getId() != null && simulation.getId().equals(other.getId())) continue;
+            if (other.getName() != null && other.getName().trim().equalsIgnoreCase(name)) {
+                return "Simulation name \"" + simulation.getName() + "\" is already used on this device.";
+            }
+        }
+        return null;
+    }
+
     public String duplicateTagError(Simulation simulation, Device device) {
         if (simulation == null || device == null || !ServerDataCells.SINGLE_TYPE_TARGETS.contains(device.getProtocol())) return null;
         Protocol p = device.getProtocol();

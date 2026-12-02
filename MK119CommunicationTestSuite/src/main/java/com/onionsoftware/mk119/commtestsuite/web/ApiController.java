@@ -958,7 +958,8 @@ public class ApiController {
     private String validateSimulationTarget(Simulation simulation) {
         if (simulation == null || simulation.getDevice() == null) return null;
         Device device = deviceOf(simulation.getDevice().getId());
-        String error = simulationTargetValidator.validate(device, simulation);
+        String error = simulationService.duplicateNameError(simulation, device);
+        if (error == null) error = simulationTargetValidator.validate(device, simulation);
         return error != null ? error : simulationService.duplicateTagError(simulation, device);
     }
 

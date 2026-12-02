@@ -123,6 +123,15 @@ def run(ctx):
         ctx.check(cts.holding(did, 81) == 777,
                   '새 주기 그룹에서도 값을 쓴다(첫 실행은 0~2초 지터 안)',
                   '%s (기대 777)' % cts.holding(did, 81))
+
+        # 같은 장비에 같은 이름(대소문자만 다른 이름 포함)은 저장 전에 막는다. DB 의 UNIQUE 는 대소문자를 가리지 않는다
+        dup = {'device': {'id': did}, 'name': 'ST', 'target': '3_90', 'interval': 1, 'enabled': 1, 'stopOnControl': 0,
+               'policies': [cts.policy(kind='STATIC', value=1)]}
+        v = cts.api('/simulation/validate', 'POST', dup)[1]
+        st, body = cts.api('/simulation/addSimulation', 'PUT', dup)
+        ctx.given('같은 장비에 이름 "ST"(이미 있는 "st" 와 대소문자만 다름)로 사전 검사와 등록을 해 본다')
+        ctx.check(v.get('error') == 'Simulation name "ST" is already used on this device.' and st == 400,
+                  '편집기 사전 검사(/simulation/validate)와 REST 등록이 같은 문구로 거절한다', (v, st, body))
     finally:
         cts.delete_device_tree(did)
 

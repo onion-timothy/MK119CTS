@@ -211,6 +211,8 @@
         }
 
         function onload() {
+            let saveError = $('#saveError').text();
+            if (saveError) toastr.error(saveError, 'Not saved', { timeOut: 0, extendedTimeOut: 0, closeButton: true });
 
             let firstDeviceId;
             $.ajax({
@@ -949,6 +951,8 @@
 </head>
 
 <body onload="onload()">
+<!--/* 편집기 저장(/saveSimulation)이 실패하면 서버가 넣는 메시지. 불러오면 토스트로 알린다 */-->
+<div id="saveError" class="d-none" th:if="${saveError}" th:text="${saveError}"></div>
 <div class="page">
     <th:block th:replace="~{fragments/tabler :: sidebar('simulations')}"></th:block>
 
