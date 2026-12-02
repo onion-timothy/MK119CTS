@@ -204,21 +204,21 @@
                 ]),
                 rowContextMenu: [
                     {
-                        label: "<i class='fas fa-pen'></i> Edit simulation",
+                        label: "<i class='fas fa-pen'></i> Edit error",
                         action: function (e, row) { location.href = '/editError/' + row.getData().id; }
                     },
                     {
-                        label: "<i class='fas fa-toggle-off'></i> Toggle simulation",
+                        label: "<i class='fas fa-toggle-off'></i> Toggle error",
                         action: function (e, row) {
                             let d = row.getData();
                             toggleError(d.id, d.enabled);
                         }
                     },
                     {
-                        label: "<i class='fas fa-trash'></i> Delete simulation",
+                        label: "<i class='fas fa-trash'></i> Delete error",
                         action: function (e, row) {
                             let id = row.getData().id;
-                            if (!confirm("Confirm to delete simulation '" + id + "'")) return;
+                            if (!confirm("Delete error '" + id + "'?")) return;
                             $.ajax({
                                 url: '/api/errors/' + id,
                                 type: 'DELETE',
@@ -307,8 +307,8 @@
 
         function deleteSelectedErrors() {
             let rows = errorsTable.getSelectedRows();
-            if (rows.length === 0) { alert('No simulations selected.'); return; }
-            if (!confirm('Delete ' + rows.length + ' simulation(s)?')) return;
+            if (rows.length === 0) { alert('No errors selected.'); return; }
+            if (!confirm('Delete ' + rows.length + ' error(s)?')) return;
             let ids = rows.map(r => r.getData().id);
             let failures = [];
             let i = 0;
@@ -331,8 +331,8 @@
 
         function toggleSelectedErrors() {
             let rows = errorsTable.getSelectedRows();
-            if (rows.length === 0) { alert('No simulations selected.'); return; }
-            if (!confirm('Toggle ' + rows.length + ' simulation(s)?')) return;
+            if (rows.length === 0) { alert('No errors selected.'); return; }
+            if (!confirm('Toggle ' + rows.length + ' error(s)?')) return;
             let items = rows.map(r => ({id: r.getData().id, enabled: r.getData().enabled}));
             let failures = [];
             let i = 0;
@@ -402,7 +402,7 @@
             device_id = id;
             let device = getDevice(id);
             if (device != null) {
-                $('#device-title').text('Simulations of ' + device.name);
+                $('#device-title').text('Errors of ' + device.name);
                 currentDevice = device;
             } else {
                 alert('Device not found ' + id);
@@ -422,7 +422,7 @@
         }
 
         function toggleError(id, enabled) {
-            if (confirm((enabled === 1 ? 'Disable' : 'Enable') + " simulation '" + id + "'?")) {
+            if (confirm((enabled === 1 ? 'Disable' : 'Enable') + " error '" + id + "'?")) {
                 $.ajax({
                     url: '/api/errors/' + id + '/enabled',
                     type: 'PUT',
@@ -729,7 +729,7 @@
                 let u = unc[s.mode];
                 if (u && u.std > 0) {
                     // 창 길이 기준 realization 표준편차 (한 번 켜면 이 폭 안쪽에서 관측될 가능성 ~68%)
-                    band = ' <span class="occ-band" title="Startup 변동(1σ) — 창 길이 기준">±'
+                    band = ' <span class="occ-band" title="Run-to-run spread (1σ) over the window length">±'
                         + (u.std * 100).toFixed(1) + '%</span>';
                 }
                 return '<li>'
@@ -984,7 +984,7 @@
                 <div class="d-flex flex-column cts-split-main" style="flex: 7 1 0; min-width: 0; min-height: 0;">
                     <div class="card cts-main-card mb-0 d-flex flex-column flex-grow-1" id="errorsCard" style="min-height: 0;">
                         <div class="card-header flex-shrink-0" style="gap:0.25rem;">
-                            <h3 class="card-title mb-0" id="device-title">Simulations</h3>
+                            <h3 class="card-title mb-0" id="device-title">Errors</h3>
                             <div id="errorsToolbar" class="card-actions table-toolbar">
                                 <button type="button" class="btn btn-sm btn-outline-secondary" data-action="toggle"><i class="fas fa-toggle-off"></i> <span class="btn-text">Toggle</span></button>
                                 <button type="button" class="btn btn-sm btn-outline-danger" data-action="delete"><i class="fas fa-trash"></i> <span class="btn-text">Delete</span></button>
@@ -1014,7 +1014,7 @@
         <div class="modal-dialog modal-lg modal-dialog-centered">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h5 class="modal-title" id="simulationCopyModalLabel">Deploy simulations to devices</h5>
+                        <h5 class="modal-title" id="simulationCopyModalLabel">Deploy errors to devices</h5>
                     </div>
                     <div class="modal-body">
                         <div class="table-panel d-flex flex-column">
