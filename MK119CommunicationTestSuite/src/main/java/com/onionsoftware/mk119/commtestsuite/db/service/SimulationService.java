@@ -242,7 +242,9 @@ public class SimulationService {
 
         Simulation updated = simulationRepository.save(simulation);
 
-        startSimulation(device, updated);
+        // 다시 시작할 때도 프로토콜을 아는 장비를 넘긴다. 이 시뮬레이션 혼자였던 주기 그룹은 stop 으로 사라져
+        // 새로 만들어지는데, id 만 있는 장비로 만들면 그 작업이 값을 쓰지 못하고 BACnet 등록도 빠졌다
+        startSimulation(full, updated);
         reindexDevice(device == null ? null : device.getId());
     }
 

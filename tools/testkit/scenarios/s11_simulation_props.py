@@ -97,6 +97,17 @@ def run(ctx):
         ctx.check(low is not None and low < high,
                   '쌓여 있던 값이 시작값 근처로 돌아간다. 장비를 다시 만들지 않고 누적을 되감는다',
                   '%s -> %s (감소 %s)' % (high, low, (high - low) if low is not None else '?'))
+
+        # 편집기 저장(updateSimulation)은 본문의 device 에 id 만 싣는다. 혼자 쓰던 주기 그룹이 비워져 새로 만들어져도
+        # 프로토콜을 아는 장비로 다시 시작해야 한다(예전에는 그 시뮬레이션이 조용히 멈췄다)
+        ctx.given('STATIC Simulation(3_81) 을 편집기처럼 저장하며 주기를 1초 → 7초(이 장비에서 혼자인 주기)로, 값을 777 로 바꾼다 '
+                  '(POST /api/simulation/updateSimulation, device 는 id 만)')
+        body = dict(st_sim, interval=7, device={'id': did}, policies=[cts.policy(kind='STATIC', value=777)])
+        cts.ok('/simulation/updateSimulation', 'POST', body)
+        time.sleep(4)
+        ctx.check(cts.holding(did, 81) == 777,
+                  '새 주기 그룹에서도 값을 쓴다(첫 실행은 0~2초 지터 안)',
+                  '%s (기대 777)' % cts.holding(did, 81))
     finally:
         cts.delete_device_tree(did)
 
