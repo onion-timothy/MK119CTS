@@ -524,9 +524,10 @@
         /** 예전 1·2단계의 Next 가 막던 검사. 저장할 때 한 번에 한다. */
         function validateHeader() {
             if ($('#name').val() === '') return complain('Name cannot be empty.', '#name');
-            const interval = $('#interval').val();
-            if (interval === '' || isNaN(interval) || interval === '0') {
-                return complain('Simulation interval must be a natural number.', '#interval');
+            // 서버 SimulationTargetValidator.intervalError 와 같은 규칙·문구
+            const interval = String($('#interval').val()).trim();
+            if (!/^\d+$/.test(interval) || Number(interval) < 1 || Number(interval) > 3600) {
+                return complain('Interval must be a whole number from 1 to 3600 seconds.', '#interval');
             }
             if ($('#target').html().trim() === '') return complain('Target cannot be empty.', '#target');
             return true;

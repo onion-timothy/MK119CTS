@@ -68,6 +68,8 @@
         const interval = num(s.interval);
         if (interval === null) return 'interval must be a number.';
         if (interval < 1) return 'interval must be >= 1.';
+        if (interval > 3600) return 'interval must be <= 3600.';
+        if (!Number.isInteger(interval)) return 'interval must be a whole number.';
         return null;
     }
 

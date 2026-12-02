@@ -97,6 +97,20 @@ public class SimulationTargetValidator {
         return null;
     }
 
+    /** Simulation 실행 주기(초)의 범위. 편집기·일괄 등록 화면의 안내(1–3600)와 같다 */
+    public static final int MIN_INTERVAL = 1, MAX_INTERVAL = 3600;
+
+    /**
+     * 실행 주기. 같은 규칙·문구가 simulation_editor.html(validateHeader)과 js/cts-batch-rows.js 에 있다.
+     * target 검사와 따로 둔다 — 단건 경로(REST·편집기)와 일괄 검사가 부른다.
+     */
+    public static String intervalError(int interval) {
+        if (interval < MIN_INTERVAL || interval > MAX_INTERVAL) {
+            return "Interval must be a whole number from " + MIN_INTERVAL + " to " + MAX_INTERVAL + " seconds.";
+        }
+        return null;
+    }
+
     /**
      * Read only 칸(§8.1). OPC UA 노드에만 뜻이 있다. 0/1 밖이거나 다른 프로토콜에 1 이면 막는다.
      * 같은 문구가 simulation_editor·batchAddSimulations 에 있다.

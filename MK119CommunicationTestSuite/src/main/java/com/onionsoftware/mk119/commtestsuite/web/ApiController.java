@@ -544,6 +544,8 @@ public class ApiController {
         Double interval = num(s.get("interval"));
         if (interval == null) return "interval must be a number.";
         if (interval < 1) return "interval must be >= 1.";
+        if (interval > SimulationTargetValidator.MAX_INTERVAL) return "interval must be <= " + SimulationTargetValidator.MAX_INTERVAL + ".";
+        if (interval != Math.rint(interval)) return "interval must be a whole number.";
 
         Map<String, Object> p = s;
         Object policiesObj = s.get("policies");
@@ -969,7 +971,8 @@ public class ApiController {
     private String validateSimulationTarget(Simulation simulation) {
         if (simulation == null || simulation.getDevice() == null) return null;
         Device device = deviceOf(simulation.getDevice().getId());
-        String error = simulationService.duplicateNameError(simulation, device);
+        String error = SimulationTargetValidator.intervalError(simulation.getInterval());
+        if (error == null) error = simulationService.duplicateNameError(simulation, device);
         if (error == null) error = simulationTargetValidator.validate(device, simulation);
         return error != null ? error : simulationService.duplicateTagError(simulation, device);
     }

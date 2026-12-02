@@ -216,7 +216,8 @@ public class WebController {
             // 이 경로만 빠져 있으면 UI 로는 잘못된 target 이 그대로 등록된다.
             if (simulation.getDevice() != null) {
                 Device simulationDevice = deviceService.selectDevice(simulation.getDevice().getId());
-                String targetError = simulationService.duplicateNameError(simulation, simulationDevice);
+                String targetError = SimulationTargetValidator.intervalError(simulation.getInterval());
+                if (targetError == null) targetError = simulationService.duplicateNameError(simulation, simulationDevice);
                 if (targetError == null) targetError = simulationTargetValidator.validate(simulationDevice, simulation);
                 if (targetError == null) targetError = simulationService.duplicateTagError(simulation, simulationDevice);
                 if (targetError != null) {

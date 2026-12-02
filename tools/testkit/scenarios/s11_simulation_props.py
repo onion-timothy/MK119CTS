@@ -132,6 +132,18 @@ def run(ctx):
         ctx.given('같은 장비에 이름 "ST"(이미 있는 "st" 와 대소문자만 다름)로 사전 검사와 등록을 해 본다')
         ctx.check(v.get('error') == 'Simulation name "ST" is already used on this device.' and st == 400,
                   '편집기 사전 검사(/simulation/validate)와 REST 등록이 같은 문구로 거절한다', (v, st, body))
+
+        # 실행 주기는 1~3600초(화면 안내와 같은 범위)
+        res = []
+        for iv in (3600, 3601):
+            b = dict(dup, name='IV%d' % iv, target='3_9%d' % (iv % 10), interval=iv)
+            res.append((iv, cts.api('/simulation/validate', 'POST', b)[1].get('error')))
+        bv = cts.ok('/simulation/batchValidate', 'POST', {'deviceId': did, 'simulations': [
+            dict(dup, name='IVB', target='3_95', interval=3601)]})['simulations'][0]['error']
+        ctx.given('Interval 3600·3601 로 사전 검사를, 3601 로 일괄 검사를 해 본다')
+        ctx.check(res == [(3600, None), (3601, 'Interval must be a whole number from 1 to 3600 seconds.')]
+                  and bv == 'interval must be <= 3600.',
+                  '3600 은 받고 3601 은 거절한다(단건·일괄 모두)', (res, bv))
     finally:
         cts.delete_device_tree(did)
 
