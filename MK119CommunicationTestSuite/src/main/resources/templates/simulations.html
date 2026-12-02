@@ -250,24 +250,8 @@
                     let sheet = wb.SheetNames[0];
                     let rows = sheet ? XLSX.utils.sheet_to_json(wb.Sheets[sheet]) : [];
 
-                    let normalized = rows.map(function (r) {
-                        let p = {};
-                        ['id', 'policy', 'data_type', 'value'].forEach(function (k) {
-                            if (k in r && r[k] !== null) p[k] = r[k];
-                        });
-                        if (r.range !== undefined && r.range !== null && r.range !== '') {
-                            p.range = String(r.range).split(',').map(function (b) { return Number(String(b).trim()); });
-                        }
-                        return {
-                            name: r.name,
-                            target: r.target,
-                            interval: r.interval,
-                            enabled: r.enabled,
-                            // stopOnControl 은 Simulation 의 최상위 필드다 (SimulationPolicy 에는 없다)
-                            stopOnControl: r.stopOnControl,
-                            policies: [p]
-                        };
-                    });
+                    // 엑셀 행은 모든 엑셀 화면이 같은 규칙으로 읽는다(js/cts-batch-rows.js)
+                    let normalized = rows.map(CtsBatchRows.fromSheet);
 
                     // 검증과 확인/수정은 batch 페이지가 클라이언트에서 수행한다
                     sessionStorage.setItem('batchAddSimulations', JSON.stringify({ simulations: normalized }));
@@ -771,9 +755,11 @@
                 out.stopOnControl = simulation.stopOnControl;
                 out.interval = simulation.interval;
                 out.enabled = simulation.enabled;
+                // Read only 는 OPC UA 노드에만 뜻이 있다. 다른 장비는 0 이다
+                out.read_only = simulation.readOnly || 0;
                 output.push(out);
             })
-            const headers = ['name', 'target', 'id', 'policy', 'data_type', 'range', 'value', 'stopOnControl', 'interval', 'enabled'];
+            const headers = ['name', 'target', 'id', 'policy', 'data_type', 'range', 'value', 'stopOnControl', 'interval', 'enabled', 'read_only'];
             const worksheet = XLSX.utils.json_to_sheet(output, { header: headers });
             const workbook = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(workbook, worksheet, "Sheet1");
@@ -1194,6 +1180,7 @@
 <script src="/plugins/tabulator/js/tabulator.min.js"></script>
 <script src="/js/cts-table.js"></script>
 <script src="/js/xlsx.full.min.js"></script>
+<script src="/js/cts-batch-rows.js"></script>
 <script src="/plugins/jsoneditor/js/jsoneditor.min.js"></script>
 <script src="/plugins/toastr/toastr.min.js"></script>
 </body>

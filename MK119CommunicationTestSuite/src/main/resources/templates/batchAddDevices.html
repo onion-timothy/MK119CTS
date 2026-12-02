@@ -136,13 +136,8 @@
          * SEQUENCE 의 value 를 숫자 배열로 편다. 엑셀 칸은 Export 가 쓴 "1,3,5" 같은 글자나 숫자 하나로 들어온다.
          * 숫자가 아닌 조각이 있으면 그대로 두어 서버 검증이 알리게 한다. batchAddSimulations 의 것과 같다.
          */
-        function normalizeSequence(s) {
-            let p = (s.policies && s.policies[0]) || {};
-            if (String(p.policy) !== 'SEQUENCE' || Array.isArray(p.value) || p.value === undefined || p.value === null) return s;
-            let parts = String(p.value).replace(/^\s*\[|\]\s*$/g, '').split(',').map(x => x.trim()).filter(x => x !== '');
-            if (parts.length && parts.every(x => Number.isFinite(Number(x)))) p.value = parts.map(Number);
-            return s;
-        }
+        // SEQUENCE 의 value 를 숫자 배열로. 엑셀 화면들이 같은 규칙을 쓴다(js/cts-batch-rows.js)
+        function normalizeSequence(s) { return CtsBatchRows.normalizeSequence(s); }
 
         function load() {
             let raw = sessionStorage.getItem(SESSION_KEY);
@@ -394,12 +389,15 @@
             if (seenSimKeys.has(simKey(String(deviceName), String(s.name)))) {
                 return "Duplicated simulation name '" + s.name + "' for device '" + deviceName + "' in file.";
             }
-            // policy/data_type 은 policies[0] 안에 접혀 있다. 평평한 형태도 받아들인다.
-            let p = (s.policies && s.policies.length > 0 && s.policies[0]) ? s.policies[0] : s;
-            if (!blank(p.policy) && POLICIES.indexOf(String(p.policy)) < 0) return 'Invalid policy: ' + p.policy;
-            if (!blank(p.data_type) && CtsDataTypes.ALL.indexOf(String(p.data_type)) < 0) return 'Invalid data_type: ' + p.data_type;
+            if (blank(s.target)) return 'Missing target.';
+            // interval·정책·값(range 가 숫자인지 등). Simulation 일괄 등록·서버 simulationValueError 와 같은 규칙 — js/cts-batch-rows.js
+            let valueError = CtsBatchRows.valueError(s);
+            if (valueError) return valueError;
+            let p = s.policies[0];
             // 프로토콜·target 이 받는 타입인지 — 시뮬레이션 일괄 등록과 같은 규칙·문구(서버 DataTypeRules)
             let dev = deviceByRid(s._deviceRid) || devices.find(d => d.name === String(deviceName));
+            let readOnlyError = CtsBatchRows.readOnlyError(s, dev && !blank(dev.protocol) ? String(dev.protocol) : null);
+            if (readOnlyError) return readOnlyError;
             if (dev && !blank(dev.protocol) && !blank(p.data_type)) {
                 let types = CtsDataTypes.typesFor(String(dev.protocol), s.target);
                 if (types.indexOf(String(p.data_type)) < 0) {
@@ -869,24 +867,8 @@
                     };
                 });
 
-                let normalizedSims = simRows.map(r => {
-                    let p = {};
-                    ['id','policy','data_type','value'].forEach(k => { if (k in r) p[k] = r[k]; });
-                    if (r.range !== undefined && r.range !== null && r.range !== '') {
-                        p.range = String(r.range).split(',').map(b => parseInt(b, 10));
-                    }
-                    return {
-                        deviceName: r.deviceName,
-                        name: r.name,
-                        target: r.target,
-                        interval: r.interval,
-                        enabled: r.enabled,
-                        // stopOnControl 은 Simulation 의 최상위 필드다. policies 안에 넣으면
-                        // 서버가 읽지 않아 그대로 유실된다.
-                        stopOnControl: r.stopOnControl,
-                        policies: [p]
-                    };
-                });
+                // Simulation 시트의 행은 모든 엑셀 화면이 같은 규칙으로 읽는다(js/cts-batch-rows.js)
+                let normalizedSims = simRows.map(r => CtsBatchRows.fromSheet(r));
 
                 devices = normalizedDevices.map(d => ({ ...d, _rid: newRid(), error: null }));
                 simulations = normalizedSims.map(s => normalizeSequence({ ...s, _rid: newRid(), _deviceRid: null, error: null }));
@@ -1126,6 +1108,7 @@
 <script src="/plugins/tabulator/js/tabulator.min.js"></script>
 <script src="/js/cts-table.js"></script>
 <script src="/js/cts-datatypes.js"></script>
+<script src="/js/cts-batch-rows.js"></script>
 <script src="/js/cts-datatype-picker.js"></script>
 <script src="/js/cts-range.js"></script>
 <script src="/js/TypedBuffer.js"></script>

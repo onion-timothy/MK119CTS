@@ -7,6 +7,7 @@ Register 는 누르지 않는다. 검증까지만 보는 것이 목적이고, �
 헤드리스라 파일 선택 창을 띄울 수 없지만, CDP 의 DOM.setFileInputFiles 로
 input[type=file] 에 파일을 직접 꽂을 수 있다.
 """
+import json
 import os
 import cts
 
@@ -73,6 +74,53 @@ def run(ctx):
                   '8행 모두 통과한다. 정책별 필수값(STATIC 의 value, RANDOM 의 range 등)이 '
                   '모두 채워져 있다',
                   c.js("JSON.stringify(simulations.filter(s=>s.error).map(s=>[s.name,s.error]))"))
+
+        # 엑셀 행을 읽는 규칙은 네 화면이 같다(js/cts-batch-rows.js). Devices 화면의 Upload 와 일괄 등록 화면에서 본다
+        for page, selector in (('/devices/batch?group=1', '#excelFile'), ('/devices?group=1', '#excel')):
+            c.goto(cts.BASE + page, wait=4)
+            c.js(_SHEET % selector, wait=4)
+            rows = json.loads(c.js(_REPORT) or 'null')
+            ctx.given('%s 에서 엑셀을 올린다(장비 1대 + Simulation 4행: range "1.5,9.5"·stopOnControl 7, '
+                      'range "[215,225]", range "abc,5", MODBUS 에 read_only 1)' % page.split('?')[0])
+            ctx.check(rows == _EXPECT,
+                      '소수·괄호 range 는 숫자로 읽고 stopOnControl 을 지킨다. 숫자가 아닌 range 와 '
+                      'OPC UA 가 아닌 장비의 read_only 1 은 오류로 잡는다',
+                      rows)
+
+        # 서버: Simulation 일괄 등록의 read_only 가 저장된다
+        ua = cts.add_device(cts.PREFIX + 's08ua', cts.PORT_BASE + 9, protocol='OPC_UA', transport='TCP',
+                            settings={'endpointPath': '/cts', 'maxSessions': '10', 'historySize': '10'})
+        try:
+            row = {'name': 'RO', 'target': 'ns=2;s=RO', 'interval': 1, 'enabled': 1, 'stopOnControl': 0, 'readOnly': 1,
+                   'policies': [cts.policy(kind='STATIC', data_type='FP64HA', value=3)]}
+            cts.ok('/simulation/batchInsert', 'POST', {'deviceId': ua['id'], 'simulations': [row]})
+            saved = [(x['name'], x.get('readOnly')) for x in cts.ok('/simulation/simulations/%d' % ua['id'])]
+            ctx.given('OPC UA 장비에 POST /api/simulation/batchInsert 로 readOnly 1 인 Simulation 을 등록한다')
+            ctx.check(saved == [('RO', 1)], 'Read only 가 1 로 저장된다', saved)
+        finally:
+            cts.delete_device_tree(ua['id'])
     finally:
         c.close()
         cts.delete_device_tree(did)
+
+
+# 장비 일괄 등록 엑셀을 페이지 안에서 SheetJS 로 만들어 파일 입력(%s)에 꽂는다
+_SHEET = r"""
+(function(){
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([{name:'ZZTMP_s08x', host:'0.0.0.0', transport:'TCP', port:15998,
+      protocol:'MODBUS', communicationSettings: JSON.stringify({unitId:'1', packetType:'1', registers:'1000'}), enabled:0}]), 'devices');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
+      {deviceName:'ZZTMP_s08x', name:'R1', target:'3_0', policy:'RANDOM', data_type:'FP32AD', range:'1.5,9.5', interval:1, enabled:1, stopOnControl:7},
+      {deviceName:'ZZTMP_s08x', name:'R2', target:'3_2', policy:'RANDOM', data_type:'FP32AD', range:'[215,225]', interval:1, enabled:1},
+      {deviceName:'ZZTMP_s08x', name:'R3', target:'3_4', policy:'RANDOM', data_type:'FP32AD', range:'abc,5', interval:1, enabled:1},
+      {deviceName:'ZZTMP_s08x', name:'R4', target:'3_6', policy:'STATIC', data_type:'UI16AB', value:1, interval:1, enabled:1, read_only:1}]), 'simulations');
+  const out = XLSX.write(wb, {type:'array', bookType:'xlsx'});
+  const dt = new DataTransfer(); dt.items.add(new File([out], 't.xlsx'));
+  const input = document.querySelector('%s'); input.files = dt.files; $(input).trigger('change');
+})()"""
+_REPORT = ("JSON.stringify(simulations.map(s => [s.name, s.policies[0].range || null, "
+           "s.stopOnControl === undefined ? null : s.stopOnControl, simError(s)]))")
+_EXPECT = [['R1', [1.5, 9.5], 7, None], ['R2', [215, 225], None, None],
+           ['R3', ['abc', 5], None, "RANDOM policy 'range' must be numeric."],
+           ['R4', None, None, 'Read only applies to OPC UA devices only.']]

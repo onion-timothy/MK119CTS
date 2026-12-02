@@ -193,27 +193,14 @@
                             port: r.port,
                             protocol: r.protocol,
                             communicationSettings: cs,
-                            enabled: r.enabled
+                            enabled: r.enabled,
+                            // OPC UA 게이트웨이의 하위 장비 이름(쉼표로). 일괄 등록 화면이 읽는 것과 같다
+                            members: r.members
                         };
                     });
 
-                    let normalizedSims = simRows.map(function (r) {
-                        let p = {};
-                        ['id', 'policy', 'data_type', 'value', 'stopOnControl'].forEach(function (k) {
-                            if (k in r) p[k] = r[k];
-                        });
-                        if (r.range !== undefined && r.range !== null && r.range !== '') {
-                            p.range = String(r.range).split(',').map(function (b) { return parseInt(b, 10); });
-                        }
-                        return {
-                            deviceName: r.deviceName,
-                            name: r.name,
-                            target: r.target,
-                            interval: r.interval,
-                            enabled: r.enabled,
-                            policies: [p]
-                        };
-                    });
+                    // Simulation 시트의 행은 모든 엑셀 화면이 같은 규칙으로 읽는다(js/cts-batch-rows.js)
+                    let normalizedSims = simRows.map(CtsBatchRows.fromSheet);
 
                     // 검증은 batch 페이지가 클라이언트에서 수행한다. 여기서는 파싱 결과만 넘긴다.
                     sessionStorage.setItem('batchAddValidation', JSON.stringify({
@@ -280,24 +267,6 @@
             if (!allowedDeviceNames.has(obj.deviceName)) return 'Unknown device: ' + obj.deviceName;
             if (!obj.name) return 'Missing simulation name.';
             return '';
-        }
-
-        function convertSimulationObject(obj) {
-            let simulationPolicy = {};
-            ['id', 'policy', 'data_type', 'value', 'stopOnControl'].forEach(function (key) {
-                if (key in obj) simulationPolicy[key] = obj[key];
-            });
-            if (obj.range !== undefined && obj.range !== null && obj.range !== '') {
-                simulationPolicy.range = String(obj.range).split(',').map(function (b) { return parseInt(b); });
-            }
-            return {
-                deviceName: obj.deviceName,
-                name: obj.name,
-                target: obj.target,
-                interval: obj.interval,
-                enabled: obj.enabled,
-                policies: [simulationPolicy]
-            };
         }
 
         /** 우클릭 메뉴. 그룹에서만 뜨고, 장비에서는 아무것도 주지 않는다 */
@@ -806,13 +775,15 @@
                                 // stopOnControl 은 Simulation 의 최상위 필드다. policies[0] 에서 읽으면 늘 비어 있다
                                 stopOnControl: s.stopOnControl,
                                 interval: s.interval,
-                                enabled: s.enabled
+                                enabled: s.enabled,
+                                // Read only 는 OPC UA 노드에만 뜻이 있다. 다른 장비는 0 이다
+                                read_only: s.readOnly || 0
                             });
                         });
                     }
                 });
             });
-            const simHeaders = ['deviceName', 'name', 'target', 'id', 'policy', 'data_type', 'range', 'value', 'stopOnControl', 'interval', 'enabled'];
+            const simHeaders = ['deviceName', 'name', 'target', 'id', 'policy', 'data_type', 'range', 'value', 'stopOnControl', 'interval', 'enabled', 'read_only'];
 
             const workbook = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(deviceRows, { header: deviceHeaders }), 'Devices');
@@ -963,5 +934,6 @@
 <script src="/plugins/tabulator/js/tabulator.min.js"></script>
 <script src="/js/cts-table.js"></script>
 <script src="/js/xlsx.full.min.js"></script>
+<script src="/js/cts-batch-rows.js"></script>
 </body>
 </html>

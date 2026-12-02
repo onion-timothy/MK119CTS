@@ -70,16 +70,12 @@
                 .filter(p => p.level === 'error')[0];
             if (targetError) return targetError.text;
 
-            let interval = num(s.interval);
-            if (interval === null) return 'interval must be a number.';
-            if (interval < 1) return 'interval must be >= 1.';
+            let intervalError = CtsBatchRows.intervalError(s);
+            if (intervalError) return intervalError;
 
             // Read only(docs/OPC_UA_SIMULATION_DESIGN.md §8.1). 서버 SimulationTargetValidator.readOnlyError 와 같은 문구
-            if (!blank(s.readOnly)) {
-                let r = num(s.readOnly);
-                if (r !== 0 && r !== 1) return 'Read only must be 0 or 1.';
-                if (r === 1 && DEVICE_PROTOCOL !== 'OPC_UA') return 'Read only applies to OPC UA devices only.';
-            }
+            let readOnlyError = CtsBatchRows.readOnlyError(s, DEVICE_PROTOCOL);
+            if (readOnlyError) return readOnlyError;
 
             let p = policyOf(s);
             if (blank(p.policy)) return 'Missing policy.';
@@ -93,22 +89,9 @@
                 return 'ACCUMULATE cannot be used with BINARY. Use STATIC, SEQUENCE or RANDOM.';
             }
 
-            if (String(p.policy) === 'STATIC') {
-                if (num(p.value) === null) return "STATIC policy requires a numeric 'value'.";
-            } else if (String(p.policy) === 'SEQUENCE') {
-                // value 에 숫자 배열이 들어온다
-                if (!Array.isArray(p.value) || p.value.length === 0
-                        || !p.value.every(function (v) { return num(v) !== null; })) {
-                    return "SEQUENCE policy requires 'value' as a non-empty array of numbers.";
-                }
-            } else {
-                if (!Array.isArray(p.range) || p.range.length < 2) {
-                    return p.policy + " policy requires 'range' with 2 numbers.";
-                }
-                let lo = num(p.range[0]), hi = num(p.range[1]);
-                if (lo === null || hi === null) return p.policy + " policy 'range' must be numeric.";
-                if (String(p.policy) === 'RANDOM' && lo > hi) return "RANDOM policy 'range' low must be <= high.";
-            }
+            // 정책별 값(range 가 숫자인지 등). 서버 simulationValueError 와 같은 규칙·문구 — js/cts-batch-rows.js
+            let valueError = CtsBatchRows.policyValueError(p);
+            if (valueError) return valueError;
             return null;
         }
 
@@ -512,13 +495,8 @@
          * SEQUENCE 의 value 를 숫자 배열로 편다. 엑셀 칸은 "1,2,3" 같은 글자나 숫자 하나로 들어온다.
          * 숫자가 아닌 조각이 있으면 그대로 두어 검증이 알리게 한다.
          */
-        function normalizeSequence(s) {
-            let p = policyOf(s);
-            if (String(p.policy) !== 'SEQUENCE' || Array.isArray(p.value) || p.value === undefined || p.value === null) return s;
-            let parts = String(p.value).replace(/^\s*\[|\]\s*$/g, '').split(',').map(x => x.trim()).filter(x => x !== '');
-            if (parts.length && parts.every(x => Number.isFinite(Number(x)))) p.value = parts.map(Number);
-            return s;
-        }
+        // SEQUENCE 의 value 를 숫자 배열로. 엑셀 화면들이 같은 규칙을 쓴다(js/cts-batch-rows.js)
+        function normalizeSequence(s) { return CtsBatchRows.normalizeSequence(s); }
 
         function load() {
             let raw = sessionStorage.getItem(SESSION_KEY);
@@ -545,24 +523,8 @@
                 });
         }
 
-        function normalizeSheetRow(r) {
-            let p = {};
-            ['id','policy','data_type','value'].forEach(k => { if (k in r && r[k] !== null) p[k] = r[k]; });
-            if (r.range !== undefined && r.range !== null && r.range !== '') {
-                p.range = String(r.range).split(',').map(b => Number(String(b).trim()));
-            }
-            return {
-                name: r.name,
-                target: r.target,
-                interval: r.interval,
-                enabled: r.enabled,
-                // stopOnControl 은 Simulation 의 최상위 필드다 (기존 템플릿은 policies 안에 넣어 유실됐다)
-                stopOnControl: r.stopOnControl,
-                // 엑셀 열 read_only(비우면 0). OPC UA 장비에만 뜻이 있다
-                readOnly: r.read_only,
-                policies: [p]
-            };
-        }
+        // 엑셀 한 줄. range·read_only·stopOnControl 을 모든 엑셀 화면이 같은 규칙으로 읽는다(js/cts-batch-rows.js)
+        function normalizeSheetRow(r) { return CtsBatchRows.fromSheet(r); }
 
         function onLoadFile(e) {
             let file = e.target.files[0];
@@ -698,6 +660,7 @@
 <script src="/plugins/tabulator/js/tabulator.min.js"></script>
 <script src="/js/cts-table.js"></script>
 <script src="/js/cts-datatypes.js"></script>
+<script src="/js/cts-batch-rows.js"></script>
 <script src="/js/cts-datatype-picker.js"></script>
 <script src="/js/cts-target-aid.js"></script>
 <script src="/js/xlsx.full.min.js"></script>

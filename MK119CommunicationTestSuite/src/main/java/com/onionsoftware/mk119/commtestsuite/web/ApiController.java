@@ -521,7 +521,15 @@ public class ApiController {
         if (seenNames.contains(name)) return "Duplicated simulation name in file.";
 
         if (blank(s.get("target"))) return "Missing target.";
+        return simulationValueError(s);
+    }
 
+    /**
+     * 일괄 등록 행의 interval·정책·값. Simulation 일괄 등록과 장비 일괄 등록의 Simulation 시트가 같이 쓴다.
+     * 같은 규칙·문구가 static/js/cts-batch-rows.js 의 valueError 에 있다.
+     */
+    @SuppressWarnings("unchecked")
+    private String simulationValueError(Map<String, Object> s) {
         Double interval = num(s.get("interval"));
         if (interval == null) return "interval must be a number.";
         if (interval < 1) return "interval must be >= 1.";
@@ -769,24 +777,9 @@ public class ApiController {
             return "Duplicated simulation name '" + name + "' for device '" + deviceName + "' in file.";
         }
 
-        // policy/data_type 은 클라이언트가 policies[0] 안으로 접어서 보낸다.
-        // 평평한 형태(엑셀 원본 그대로)도 받아들인다.
-        Map<String, Object> p = s;
-        Object policiesObj = s.get("policies");
-        if (policiesObj instanceof List && !((List<Object>) policiesObj).isEmpty()) {
-            Object first = ((List<Object>) policiesObj).get(0);
-            if (first instanceof Map) p = (Map<String, Object>) first;
-        }
-
-        String policy = asString(p.get("policy"));
-        if (policy != null && !policy.isEmpty()) {
-            try { Policy.valueOf(policy); } catch (Exception e) { return "Invalid policy: " + policy; }
-        }
-        String dt = asString(p.get("data_type"));
-        if (dt != null && !dt.isEmpty()) {
-            try { DataType.valueOf(dt); } catch (Exception e) { return "Invalid data_type: " + dt; }
-        }
-        return null;
+        if (blank(s.get("target"))) return "Missing target.";
+        // interval·정책·값은 Simulation 일괄 등록과 같은 규칙이다(range 가 숫자인지 등)
+        return simulationValueError(s);
     }
 
     @SuppressWarnings("unchecked")
@@ -860,6 +853,13 @@ public class ApiController {
         // stopOnControl 은 Simulation 의 최상위 필드다 (SimulationPolicy 에는 없다)
         Object stopOnControl = m.get("stopOnControl");
         if (stopOnControl instanceof Number) sim.setStopOnControl(((Number) stopOnControl).intValue());
+        // Read only(엑셀 열 read_only). 0/1 이 아니거나 OPC UA 가 아닌 장비에 1 이면 검사기가 막는다
+        Object readOnlyRaw = m.get("readOnly");
+        if (!blank(readOnlyRaw)) {
+            Double readOnly = num(readOnlyRaw);
+            // 숫자가 아니거나 0·1 밖(1.5 포함)이면 -1 로 두어 검사기가 "Read only must be 0 or 1." 로 막게 한다
+            sim.setReadOnly(readOnly != null && readOnly == Math.rint(readOnly) ? readOnly.intValue() : -1);
+        }
 
         List<SimulationPolicy> policies = new ArrayList<>();
         Object policiesObj = m.get("policies");
