@@ -51,6 +51,21 @@ def run(ctx):
         ctx.check(seen and set(seen) <= {77, 88},
                   '4초 뒤부터 새 목록 [77, 88] 의 값만 나온다. 옛 값 11/22/33 은 사라진다',
                   '%s (등장한 값 %s)' % (vals, sorted(set(seen))))
+
+        # 화면의 즉시 값 편집 창(더블클릭)도 SEQUENCE 를 연다
+        import cdp
+        c = cdp.Chrome(width=1440, height=900, scale=1)
+        try:
+            c.goto(cts.BASE + '/simulations?device=%d' % did, wait=4)
+            c.js('changeSimulationVal(%d)' % sid, wait=1.0)
+            shown = c.js("$('#valModal').hasClass('show') && $('#valSeq').is(':visible') && $('#valResetBtn').is(':visible')")
+            c.js("$('#valSeq').val('41, 42'); submitSimulationValue();", wait=2)
+        finally:
+            c.close()
+        ctx.given('Value Simulations 화면에서 그 Simulation 의 즉시 값 편집 창을 열고(changeSimulationVal) 목록을 41, 42 로 저장한다')
+        ctx.check(shown is True, '창이 열리고 Sequence values 칸과 Reset 단추가 보인다', shown)
+        saved = cts.ok('/simulation/simulations/%d' % did)[0]['policies'][0]['value']
+        ctx.check(saved == [41, 42], '저장된 목록이 [41, 42] 다', saved)
     finally:
         cts.delete_device_tree(did)
 
