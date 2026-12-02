@@ -1,4 +1,4 @@
-"""S18 — 일괄 등록의 Register 커밋 (설명서 IV장).
+"""S18 — 일괄 등록의 Register 커밋 (설명서 4.4).
 
 S08 은 검증 표시까지만 본다. 여기서는 Register 를 실제로 눌러
   엑셀 → 화면 → /api/device/batchInsert → DB → 포트 개방 → 시뮬레이션 동작

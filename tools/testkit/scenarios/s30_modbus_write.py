@@ -1,4 +1,4 @@
-"""S30 — Modbus 쓰기 요청(FC6·FC16).
+"""S30 — Modbus 쓰기 요청(FC5·FC6·FC16)과 예외 응답(01·02·03) (설명서 부록 D).
 
 외부 마스터가 FC16(Write Multiple Registers)으로 레지스터 여럿을 쓰면 값이 ServerData 에 들어가고,
 쓴 칸에 걸린 Simulation 의 stopOnControl 이 걸린다. 쓰기 하나이므로 덮는 칸 중 하나라도 더 높은 잠금(API)에

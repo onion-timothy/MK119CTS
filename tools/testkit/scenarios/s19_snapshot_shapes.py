@@ -1,4 +1,4 @@
-"""S19 — 프로토콜별 ServerData 스냅샷 구조 (설명서 VIII장).
+"""S19 — 프로토콜별 ServerData 스냅샷 구조 (설명서 3.6).
 
 GET /api/devices/{id}/serverdata 가 돌려주는 payload 는 프로토콜마다 모양이 다르다.
 Server Data 화면과 외부 연동이 모두 이 모양에 맞춰 그리므로, 프로토콜을 하나씩 세워

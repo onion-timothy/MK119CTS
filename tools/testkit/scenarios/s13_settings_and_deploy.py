@@ -1,6 +1,6 @@
 """S13 — 설정/기타 기능과 Simulation 배포.
 
-설명서 X장과 Value Simulation 목록의 'Deploy to...' 가 약속한 것.
+설명서 3.10 과 Value Simulation 목록의 'Deploy to...' 가 약속한 것.
 
   Socket Test    등록된 장비의 소켓이 열려 있는지 알려 준다
   Clients List   접속한 클라이언트 세션을 보여 준다

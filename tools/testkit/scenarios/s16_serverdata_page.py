@@ -1,4 +1,4 @@
-"""S16 — Server Data 화면 (설명서 VIII장).
+"""S16 — Server Data 화면 (설명서 3.6·4.9).
 
 화면 상태라 REST 로는 닿지 않는다. 헤드리스 Chrome 을 CDP 로 몰아서 본다.
 
