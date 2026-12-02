@@ -116,6 +116,50 @@ def run(ctx):
                   '장비를 삭제하면 소켓도 함께 닫힌다 (DELETE /api/device/deleteDevice/{id})',
                   '포트 %d 접속 불가' % port)
 
+    check_copy(ctx)
+
+
+def check_copy(ctx):
+    """Devices 화면의 Copy: 원본 설정을 채운 편집기 → 저장하면 시뮬레이션·에러도 복사된다"""
+    import cdp
+    src = cts.add_device(cts.PREFIX + 's12src', cts.PORT_BASE + 50,
+                         settings=cts.modbus_settings(unit_id=7, registers=500), enabled=0)
+    new_id = None
+    try:
+        s1 = cts.add_simulation(src['id'], 'Volt', '3_0', [cts.policy(kind='STATIC', value=220)], stop_on_control=5)
+        cts.add_simulation(src['id'], 'Run', '1_0', [cts.policy(kind='SEQUENCE', data_type='BINARY', value=[1, 0])])
+        cts.add_error(src['id'], 'DISCARD', frequency=10, interval=30, duration=5)
+        cts.add_error(src['id'], 'SIMULATION', frequency=10, interval=30, simulation_id=s1['id'], value=999, hold=5)
+        c = cdp.Chrome(width=1440, height=900, scale=1)
+        try:
+            c.goto(cts.BASE + '/devices?group=1', wait=4)
+            c.js("devicesTable.deselectRow(); devicesTable.getRows().filter(r => r.getData().id === %d).forEach(r => r.select());"
+                 "$('[data-action=copy]').first().click();" % src['id'], wait=4)
+            ctx.given('Devices 표에서 장비 하나(시뮬레이션 2개, 에러 2개)를 고르고 Copy 를 누른 뒤, 편집기에서 그대로 Save 한다')
+            form = (c.js("$('#pageTitle').text()"), c.js("$('#name').val()"), c.js("$('#port').val()"),
+                    c.js("$('#copy-content-check').is(':checked')"))
+            c.js("window.confirm = () => true; doSubmit();", wait=5)
+        finally:
+            c.close()
+        ctx.check(form[0] == 'Copy device' and form[1] == cts.PREFIX + 's12src-copy' and form[3] is True
+                  and form[2] and int(form[2]) != cts.PORT_BASE + 50,
+                  '편집기가 "Copy device" 로 열리고 이름은 -copy, 포트는 원본과 다른 빈 번호, 복사 확인란이 켜져 있다', form)
+        copies = [d for d in cts.ok('/device/devices') if d['name'] == cts.PREFIX + 's12src-copy']
+        new_id = copies[0]['id'] if copies else None
+        got = cts.ok('/device/%d' % new_id) if new_id else {}
+        ctx.check(new_id and got.get('protocol') == 'MODBUS'
+                  and {k: str(v) for k, v in (got.get('communicationSettings') or {}).items()}
+                  == {k: str(v) for k, v in cts.ok('/device/%d' % src['id'])['communicationSettings'].items()},
+                  '새 장비가 원본과 같은 프로토콜·통신 설정으로 저장된다', got.get('communicationSettings'))
+        sims = sorted((x['name'], x['stopOnControl']) for x in cts.ok('/simulation/simulations/%d' % new_id)) if new_id else []
+        errs = sorted((e['mode'], e.get('simulationName')) for e in cts.errors(new_id)) if new_id else []
+        ctx.check(sims == [('Run', 0), ('Volt', 5)] and errs == [('DISCARD', None), ('SIMULATION', 'Volt')],
+                  '시뮬레이션 2개와 에러 2개가 복사되고, 값 에러는 새 장비의 같은 이름 시뮬레이션을 가리킨다', (sims, errs))
+    finally:
+        cts.delete_device_tree(src['id'])
+        if new_id:
+            cts.delete_device_tree(new_id)
+
 
 def bacnet_row(name, port, instance):
     return cts.device_body(name, port, protocol='BACNET', transport='UDP',

@@ -50,8 +50,10 @@ public class WebController {
         return "devices";
     }
 
+    /** 새 장비. copyFrom 을 주면 그 장비의 설정을 채운 편집기를 연다(Devices 화면의 Copy) */
     @RequestMapping("/addDevice")
-    public String addDevice() {
+    public String addDevice(@RequestParam(value = "copyFrom", required = false) Integer copyFrom, Model model) {
+        if (copyFrom != null) model.addAttribute("copyFrom", deviceService.selectDevice(copyFrom));
         return "device_editor";
     }
 
