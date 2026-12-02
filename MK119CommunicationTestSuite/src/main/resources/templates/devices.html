@@ -277,8 +277,10 @@
                     label: 'Add group',
                     action: function () {
                         let group = {};
-                        group.name = prompt('Enter name of new group.');
-                        if(group.name == null || group.name === '') return;
+                        let name = prompt('Enter name of new group.');
+                        if (name === null) return;          // 취소
+                        group.name = name.trim();
+                        if (group.name === '') { alert('Group name cannot be empty.'); return; }
                         group.parentId = tree.selected().split("_")[1];
 
                         $.ajax({
@@ -294,7 +296,7 @@
                                 if (request.responseText.includes('GROUPS_UNIQUE')) {
                                     alert("Cannot create groups with the same name within a group.");
                                 } else
-                                    alert(request.status + request.responseText);
+                                    alert(request.status === 400 ? request.responseText : request.status + ' ' + request.responseText);
                             }
                         });
 
@@ -334,7 +336,11 @@
                             return;
                         }
                         let oldName = tree.textOf(id);
-                        let newName = prompt("Enter new name of group '" + oldName + "'");
+                        let newName = prompt("Enter new name of group '" + oldName + "'", oldName);
+                        if (newName === null) return;       // 취소하면 아무것도 바꾸지 않는다
+                        newName = newName.trim();
+                        if (newName === '') { alert('Group name cannot be empty.'); return; }
+                        if (newName === oldName) return;
 
                         let group = {};
                         group.id = id.split("_")[1];
@@ -352,7 +358,7 @@
                                 if (request.responseText.includes('GROUPS_UNIQUE')) {
                                     alert("Cannot create groups with the same name within a group.");
                                 } else
-                                    alert(request.status + request.responseText);
+                                    alert(request.status === 400 ? request.responseText : request.status + ' ' + request.responseText);
                             }
                         });
 

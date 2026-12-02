@@ -74,6 +74,12 @@ def run(ctx):
         ctx.check(cts.ok('/device/%d' % dev_id)['group']['id'] == gid,
                   '그 그룹에 속한 장비의 소속도 그대로다',
                   cts.ok('/device/%d' % dev_id)['group'])
+
+        st, body = cts.api('/group/renameGroup', 'POST', {'id': gid, 'name': None})
+        st2, _ = cts.api('/group/renameGroup', 'POST', {'id': gid, 'name': '   '})
+        ctx.given('같은 그룹의 이름을 null·공백으로 바꿔 본다(이름 바꾸기 창을 취소하거나 비워 둔 경우)')
+        ctx.check(st == 400 and st2 == 400 and _find(_tree(), renamed) is not None,
+                  '400 "Group name cannot be empty." 로 거절하고 이름은 그대로다', (st, body, st2))
     finally:
         if dev_id:
             cts.delete_device_tree(dev_id)

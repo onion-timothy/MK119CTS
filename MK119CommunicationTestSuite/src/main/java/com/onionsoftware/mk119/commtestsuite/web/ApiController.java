@@ -150,9 +150,18 @@ public class ApiController {
     }
 
     @RequestMapping(value = "/group/addGroup", method = RequestMethod.PUT)
-    public Group addGroup(@RequestBody Group group) {
+    public ResponseEntity<?> addGroup(@RequestBody Group group) {
+        String error = groupNameError(group);
+        if (error != null) return ResponseEntity.badRequest().body(error);
         groupService.insertGroup(group);
-        return group;
+        return ResponseEntity.ok(group);
+    }
+
+    /** 그룹 이름은 비울 수 없다. 앞뒤 공백은 떼어 저장한다. 예전에는 이름 바꾸기 창을 취소하면 null 이 저장됐다 */
+    private static String groupNameError(Group group) {
+        if (group == null || group.getName() == null || group.getName().trim().isEmpty()) return "Group name cannot be empty.";
+        group.setName(group.getName().trim());
+        return null;
     }
 
     @RequestMapping(value = "/group/deleteGroup/{id}", method = RequestMethod.DELETE)
@@ -181,9 +190,11 @@ public class ApiController {
     }
 
     @RequestMapping(value = "/group/renameGroup", method = RequestMethod.POST)
-    public Group renameGroup(@RequestBody Group group) {
+    public ResponseEntity<?> renameGroup(@RequestBody Group group) {
+        String error = groupNameError(group);
+        if (error != null) return ResponseEntity.badRequest().body(error);
         groupService.renameGroup(group);
-        return group;
+        return ResponseEntity.ok(group);
     }
 
     @RequestMapping(value = "/device/addDevice", method = RequestMethod.PUT)
