@@ -217,6 +217,7 @@ public class ApiController {
     @RequestMapping(value = "/device/addDevice", method = RequestMethod.PUT)
     public ResponseEntity<?> renameGroup(@RequestBody Device device) {
         String error = nameError(device);
+        if (error == null) error = endpointError(device);
         if (error == null) error = commSettingsError(device);
         if (error == null) error = memberError(device);
         if (error != null) return ResponseEntity.badRequest().body(error);
@@ -237,6 +238,38 @@ public class ApiController {
         if (name == null || name.trim().isEmpty()) return "Name cannot be empty.";
         for (Device d : deviceService.selectDevices()) {
             if (name.equals(d.getName()) && !d.getId().equals(device.getId())) return duplicateNameMessage(name);
+        }
+        return null;
+    }
+
+    /**
+     * Transport×Protocol 조합과 엔드포인트(host·transport·port) 겹침. 일괄 등록(validateDeviceRow)과 같은 판정이고,
+     * 편집기(device_editor.html 의 clashes)도 같은 규칙으로 저장을 막는다. 예전에는 단건 REST 가 이 검사를 하지 않아
+     * 편집기를 거치지 않으면 같은 포트의 장비가 저장됐다. 자기 자신과 DB 장비(바인딩 없음)는 뺀다.
+     */
+    private String endpointError(Device device) {
+        if (device.getTransport() == null) return "Invalid transport.";
+        if (device.getProtocol() == null) return "Invalid protocol.";
+        String transport = device.getTransport().name(), protocol = device.getProtocol().name();
+        Set<String> allowedForTransport = TRANSPORT_PROTOCOLS.get(transport);
+        if (allowedForTransport != null && !allowedForTransport.contains(protocol)) {
+            return protocol + " is not supported over " + transport + ".";
+        }
+        if (!bindsEndpoint(protocol)) return null;
+        String host = device.getHost();
+        if (host == null || host.trim().isEmpty()) return "Missing host.";
+        Integer port = device.getPort();
+        if (port == null) return "Invalid port.";
+        if (port < 0 || port > 65535) return "Invalid port range.";
+        for (Device d : deviceService.selectDevices()) {
+            if (d.getId().equals(device.getId()) || d.getProtocol() == null || d.getTransport() == null || d.getPort() == null) continue;
+            if (!bindsEndpoint(d.getProtocol().name())) continue;
+            Map<String, Set<String>> one = new HashMap<>();
+            addEndpoint(one, d.getHost(), d.getTransport().name(), d.getPort());
+            String conflict = findEndpointConflict(one, host, transport, port);
+            if (conflict != null) {
+                return endpointConflictMessage(host, conflict, transport, port, "is already used by " + d.getName());
+            }
         }
         return null;
     }
@@ -922,6 +955,7 @@ public class ApiController {
     @RequestMapping(value = "/device/updateDevice", method = RequestMethod.POST)
     public ResponseEntity<?> updateDevice(@RequestBody Device device) {
         String error = nameError(device);
+        if (error == null) error = endpointError(device);
         if (error == null) error = commSettingsError(device);
         if (error == null) error = memberError(device);
         if (error != null) return ResponseEntity.badRequest().body(error);

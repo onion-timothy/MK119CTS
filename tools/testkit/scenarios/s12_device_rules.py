@@ -63,12 +63,10 @@ def run(ctx):
         if 200 <= st < 300:
             second = body['id']
 
-        # host/transport/port 충돌은 일괄 등록의 검증 항목이다.
-        # 단건 등록 API 는 이 검사를 하지 않는다 — 설명서도 일괄 등록 절에만 적고 있다.
+        # host/transport/port 충돌은 일괄 등록과 단건 저장(addDevice·updateDevice)이 같은 규칙으로 검사한다
         ctx.given('이름은 새것(ZZTMP_s12_c)이지만 host/transport/port 가 이미 쓰이는 '
                   '0.0.0.0:15940/TCP 와 같은 장비를 일괄 등록 검증에 넣는다 '
-                  '(POST /api/device/batchValidate). 엔드포인트 충돌 검사는 '
-                  '단건 등록 API 에는 없고 일괄 등록에만 있다 — 설명서도 그렇게 적고 있다')
+                  '(POST /api/device/batchValidate)')
         res = cts.ok('/device/batchValidate', 'POST', {'devices': [
             dict(cts.device_body(name + '_c', port), communicationSettings=
                  cts.modbus_settings())], 'simulations': []})
@@ -77,6 +75,23 @@ def run(ctx):
                   '그 행에 오류가 붙는다. 같은 포트를 두 장비가 쓰면 뒤에 뜬 쪽이 '
                   '조용히 바인딩에 실패하므로 등록 전에 잡아야 한다',
                   rows[0].get('error') if rows else res)
+
+        ctx.given('같은 장비를 단건 등록 REST 로 넣는다(PUT /api/device/addDevice) — 0.0.0.0:15940/TCP 그대로, '
+                  '그리고 host 만 127.0.0.1 로 바꿔서(0.0.0.0 은 모든 인터페이스를 쓴다)')
+        st1, b1 = cts.api('/device/addDevice', 'PUT', cts.device_body(name + '_c', port))
+        st2, b2 = cts.api('/device/addDevice', 'PUT', dict(cts.device_body(name + '_c', port), host='127.0.0.1'))
+        ctx.check(st1 == 400 and b1 == 'Endpoint 0.0.0.0:%d/TCP is already used by %s.' % (port, name)
+                  and st2 == 400 and 'wildcard' in str(b2),
+                  '둘 다 400 으로 거절하고 어느 장비와 겹치는지 적는다', (st1, b1, st2, b2))
+        ctx.given('두 번째 장비(15941)의 포트를 15940 으로 바꿔 저장한다(POST /api/device/updateDevice). '
+                  '자기 포트 그대로 저장하는 것은 겹침이 아니다')
+        st3, b3 = cts.api('/device/updateDevice', 'POST', dict(cts.device_body(name + '_b', port), id=second))
+        st4, b4 = cts.api('/device/updateDevice', 'POST', dict(cts.device_body(name + '_b', port + 1), id=second))
+        ctx.check(st3 == 400 and 'is already used by %s' % name in str(b3) and 200 <= st4 < 300,
+                  '다른 장비의 포트로 바꾸면 400, 자기 포트 그대로는 200', (st3, b3, st4))
+        ctx.given('OPC_UA 장비를 UDP 로 등록해 본다(OPC UA 는 TCP 만 쓴다)')
+        st5, b5 = cts.api('/device/addDevice', 'PUT', cts.device_body(name + '_c', port + 9, protocol='OPC_UA', transport='UDP'))
+        ctx.check(st5 == 400 and b5 == 'OPC_UA is not supported over UDP.', '400 "OPC_UA is not supported over UDP."', (st5, b5))
 
         # BACnet 엔드포인트도 일괄 검사 대상이다
         bacnet = check_bacnet_endpoints(ctx, port + 2)
