@@ -458,12 +458,11 @@
                 dev.memberIds = ids;
             }
 
-            // 단건 저장은 서버가 엔드포인트 겹침을 보지 않는다(일괄 등록만 막는다). 열리지 않을 장비가 되므로 여기서 묻는다
+            // 엔드포인트가 겹치면 저장하지 않는다. 서버(ApiController.endpointError)도 같은 규칙·문구로 거절한다
             const ep = currentEndpoint();
             const hit = ep ? others().filter(d => clashes(ep, d)) : [];
-            if (hit.length && !confirm('Endpoint ' + ep.host + ':' + ep.port + '/' + ep.transport + ' is already used by '
-                    + hit.map(d => d.name).join(', ') + '.\nThis device will fail to open it.\n\nSave anyway?')) {
-                return;
+            if (hit.length) {
+                return complain('Endpoint ' + ep.host + ':' + ep.port + '/' + ep.transport + ' is already used by ' + hit[0].name + '.', '#port');
             }
 
             $.ajax({
