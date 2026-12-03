@@ -926,19 +926,16 @@
                     devices: devices.map(stripDeviceRow),
                     simulations: simulations.map(stripSimRow)
                 }),
-                success: function (res) {
-                    let failures = res.failures || [];
+                success: function () {
                     // 우리가 거는 location.href 도 beforeunload 를 트리거하므로 먼저 플래그를 내린다
                     setBusy(false);
-                    if (failures.length > 0) {
-                        alert('Completed with ' + failures.length + ' failure(s):\n\n' + failures.join('\n'));
-                    }
                     sessionStorage.removeItem(SESSION_KEY);
                     location.href = '/devices?group=' + GROUP_ID;
                 },
                 error: function (xhr) {
+                    // 하나라도 걸리면 서버는 아무것도 넣지 않는다(all-or-nothing). 고쳐서 다시 Register 하면 된다
                     setBusy(false);
-                    alert('Insert failed: ' + xhr.status + ' ' + xhr.responseText);
+                    alert(CtsBulk.failureText(xhr));
                     $('#registerBtn').prop('disabled', false);
                 }
             });
@@ -1109,6 +1106,7 @@
 <script src="/js/cts-table.js"></script>
 <script src="/js/cts-datatypes.js"></script>
 <script src="/js/cts-batch-rows.js"></script>
+<script src="/js/cts-bulk.js"></script>
 <script src="/js/cts-datatype-picker.js"></script>
 <script src="/js/cts-range.js"></script>
 <script src="/js/TypedBuffer.js"></script>

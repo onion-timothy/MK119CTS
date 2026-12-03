@@ -2,6 +2,8 @@ package com.onionsoftware.mk119.commtestsuite.web;
 
 import com.onionsoftware.mk119.commtestsuite.db.bean.*;
 import com.onionsoftware.mk119.commtestsuite.db.service.DeviceService;
+import com.onionsoftware.mk119.commtestsuite.db.service.AllOrNothing;
+import com.onionsoftware.mk119.commtestsuite.db.service.BatchRefusedException;
 import com.onionsoftware.mk119.commtestsuite.db.service.DeviceSettingsValidator;
 import com.onionsoftware.mk119.commtestsuite.db.service.GroupService;
 import com.onionsoftware.mk119.commtestsuite.db.service.SimulationService;
@@ -49,6 +51,7 @@ public class ApiController {
     private final IOServerInstances ioServerInstances;
     private final ServerDataWriteService serverDataWriteService;
     private final SimulationTargetValidator simulationTargetValidator;
+    private final AllOrNothing allOrNothing;
     private final Logger logger = LoggerFactory.getLogger("api");
 
     @RequestMapping(value = "/device/devices/{group_id}", method = RequestMethod.GET)
@@ -420,6 +423,10 @@ public class ApiController {
         return response;
     }
 
+    /**
+     * 장비(+Simulation) 일괄 등록. 모두 다시 검사하고, 하나라도 걸리면 아무것도 넣지 않고 400 {error, problems} 로 거절한다.
+     * 넣을 때는 한 트랜잭션이고(AllOrNothing), 장비 기동·시뮬레이션 시작은 커밋 뒤에 한다. docs/BULK_ATOMICITY_PLAN.md §3
+     */
     @RequestMapping(value = "/device/batchInsert", method = RequestMethod.POST)
     public Map<String, Object> batchInsert(@RequestBody Map<String, Object> body) {
         Integer groupId = ((Number) body.get("groupId")).intValue();
@@ -430,74 +437,64 @@ public class ApiController {
 
         // insert 직전 최종 검증 — 화면 검증이 우회되거나, 그 사이 다른 등록이 끼어들었어도 DB 를 지킨다
         Map<String, Object> validated = validateBatch(devices, simulations);
-        List<Map<String, Object>> deviceChecks = asRowList(validated.get("devices"));
-        List<Map<String, Object>> simChecks = asRowList(validated.get("simulations"));
-
-        // 이 batch 에서 만들어진 device 만 담는다.
-        // 기존 device 를 참조하는 simulation 은 검증에서 막히므로 여기에 시드할 필요가 없다.
-        Map<String, Integer> nameToId = new HashMap<>();
-        // simulation 수천 건마다 device 를 다시 SELECT 하지 않도록 캐시한다
-        Map<String, Device> nameToDevice = new HashMap<>();
-
-        List<Map<String, Object>> createdDevices = new ArrayList<>();
-        List<String> failures = new ArrayList<>();
-
-        for (int i = 0; i < devices.size(); i++) {
-            Map<String, Object> dm = devices.get(i);
-            String name = asString(dm.get("name"));
-            String invalid = i < deviceChecks.size() ? asString(deviceChecks.get(i).get("error")) : null;
-            if (invalid != null) {
-                failures.add("device " + name + ": " + invalid);
-                continue;
+        List<String> problems = new ArrayList<>();
+        problems.addAll(rowProblems("device", devices, asRowList(validated.get("devices"))));
+        problems.addAll(rowProblems("simulation", simulations, asRowList(validated.get("simulations"))));
+        // 템플릿의 simulation 은 이 파일의 장비만 가리킬 수 있다(검사가 막지만, 파일에 장비가 없는 경우까지 여기서 본다)
+        Set<String> fileDevices = devices.stream().map(d -> asString(d.get("name"))).collect(Collectors.toSet());
+        for (Map<String, Object> sm : simulations) {
+            String devName = asString(sm.get("deviceName"));
+            if (!fileDevices.contains(devName)) {
+                problems.add("simulation " + asString(sm.get("name")) + ": device '" + devName + "' is not in this file.");
             }
-            try {
+        }
+        BatchRefusedException.throwIfAny(problems);
+
+        return allOrNothing.run(() -> {
+            // 이 batch 에서 만든 장비만 담는다. simulation 수천 건마다 장비를 다시 SELECT 하지 않도록 캐시한다
+            Map<String, Device> nameToDevice = new HashMap<>();
+            List<Device> registered = deviceService.selectDevices();
+            List<Map<String, Object>> createdDevices = new ArrayList<>();
+            int rows = 0;
+            for (Map<String, Object> dm : devices) {
                 Device device = buildDeviceFromMap(dm, group);
-                device.setMemberIds(batchMemberIds(dm, deviceService.selectDevices(), null));
+                device.setMemberIds(batchMemberIds(dm, registered, null));
                 deviceService.insertDevice(device);
-                nameToId.put(device.getName(), device.getId());
                 nameToDevice.put(device.getName(), device);
                 Map<String, Object> info = new LinkedHashMap<>();
                 info.put("id", device.getId());
                 info.put("name", device.getName());
                 createdDevices.add(info);
-            } catch (Exception e) {
-                failures.add("device " + name + ": " + e.getMessage());
+                allOrNothing.checkpoint(++rows);
             }
-        }
-
-        List<Map<String, Object>> createdSims = new ArrayList<>();
-        for (int i = 0; i < simulations.size(); i++) {
-            Map<String, Object> sm = simulations.get(i);
-            String devName = asString(sm.get("deviceName"));
-            String simName = asString(sm.get("name"));
-            String invalid = i < simChecks.size() ? asString(simChecks.get(i).get("error")) : null;
-            if (invalid != null) {
-                failures.add("simulation " + simName + ": " + invalid);
-                continue;
-            }
-            Integer devId = nameToId.get(devName);
-            if (devId == null) {
-                failures.add("simulation " + simName + ": device '" + devName + "' not found");
-                continue;
-            }
-            try {
-                Simulation sim = buildSimulationFromMap(sm, devId);
-                simulationService.insertSimulation(sim, nameToDevice.get(devName));
+            List<Map<String, Object>> createdSims = new ArrayList<>();
+            for (Map<String, Object> sm : simulations) {
+                String devName = asString(sm.get("deviceName"));
+                Device device = nameToDevice.get(devName);
+                Simulation sim = buildSimulationFromMap(sm, device.getId());
+                simulationService.insertSimulation(sim, device);
                 Map<String, Object> info = new LinkedHashMap<>();
                 info.put("id", sim.getId());
                 info.put("name", sim.getName());
                 info.put("deviceName", devName);
                 createdSims.add(info);
-            } catch (Exception e) {
-                failures.add("simulation " + simName + ": " + e.getMessage());
+                allOrNothing.checkpoint(++rows);
             }
-        }
+            Map<String, Object> response = new LinkedHashMap<>();
+            response.put("createdDevices", createdDevices);
+            response.put("createdSimulations", createdSims);
+            return response;
+        });
+    }
 
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put("createdDevices", createdDevices);
-        response.put("createdSimulations", createdSims);
-        response.put("failures", failures);
-        return response;
+    /** 검사 결과의 행마다 "kind 이름: 문구" */
+    private static List<String> rowProblems(String kind, List<Map<String, Object>> rows, List<Map<String, Object>> checks) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < rows.size(); i++) {
+            String error = i < checks.size() ? asString(checks.get(i).get("error")) : null;
+            if (error != null) out.add(kind + " " + asString(rows.get(i).get("name")) + ": " + error);
+        }
+        return out;
     }
 
     // ──────────────────────────────────────────────────────────────────────
@@ -629,6 +626,10 @@ public class ApiController {
         return null;
     }
 
+    /**
+     * 기존 장비 하나에 Simulation 일괄 등록. 하나라도 걸리면 아무것도 넣지 않고 400 {error, problems}.
+     * 한 트랜잭션으로 넣고, 시작과 색인은 커밋 뒤에 한다. docs/BULK_ATOMICITY_PLAN.md §3
+     */
     @RequestMapping(value = "/simulation/batchInsert", method = RequestMethod.POST)
     public Map<String, Object> simulationBatchInsert(@RequestBody Map<String, Object> body) {
         Integer deviceId = ((Number) body.get("deviceId")).intValue();
@@ -637,38 +638,27 @@ public class ApiController {
         // insert 직전 최종 검증 — 화면 검증이 우회되거나 그 사이 다른 등록이 끼어들었어도 DB 를 지킨다
         List<Map<String, Object>> checks =
                 asRowList(validateSimulationBatch(deviceId, simulations).get("simulations"));
+        BatchRefusedException.throwIfAny(rowProblems("simulation", simulations, checks));
 
         Device device = deviceService.getDevice(deviceId);
-        List<Map<String, Object>> created = new ArrayList<>();
-        List<String> failures = new ArrayList<>();
-
-        for (int i = 0; i < simulations.size(); i++) {
-            Map<String, Object> sm = simulations.get(i);
-            String simName = asString(sm.get("name"));
-            String invalid = i < checks.size() ? asString(checks.get(i).get("error")) : null;
-            if (invalid != null) {
-                failures.add("simulation " + simName + ": " + invalid);
-                continue;
-            }
-            try {
+        return allOrNothing.run(() -> {
+            List<Map<String, Object>> created = new ArrayList<>();
+            int rows = 0;
+            for (Map<String, Object> sm : simulations) {
                 Simulation sim = buildSimulationFromMap(sm, deviceId);
                 simulationService.insertSimulation(sim, device);
                 Map<String, Object> info = new LinkedHashMap<>();
                 info.put("id", sim.getId());
                 info.put("name", sim.getName());
                 created.add(info);
-            } catch (Exception e) {
-                failures.add("simulation " + simName + ": " + e.getMessage());
+                allOrNothing.checkpoint(++rows);
             }
-        }
-
-        // 대량 적재는 건마다 색인을 다시 만들면 O(n^2) 이 되므로 끝나고 한 번만 부른다
-        simulationService.reindexDevice(deviceId);
-
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put("created", created);
-        response.put("failures", failures);
-        return response;
+            // 대량 적재는 건마다 색인을 다시 만들면 O(n^2) 이 되므로 끝나고 한 번만 부른다(커밋 뒤)
+            simulationService.reindexDevice(deviceId);
+            Map<String, Object> response = new LinkedHashMap<>();
+            response.put("created", created);
+            return response;
+        });
     }
 
     @SuppressWarnings("unchecked")

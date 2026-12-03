@@ -145,13 +145,11 @@
         let devicesTable;
         let simulationsTable;
         let device_id;
-        let simulationsToUpload = [];
         let deviceSelected = '[[${device}]]';
         let targetSimulation = '[[${targetSimulation}]]';
         let devices = [];
         let deployTargetsTable;
         let deployCandidates = [];
-        let excelTable;
 
         let currentDevice;
         let currentSimulations = [];
@@ -621,65 +619,6 @@
             }
         }
 
-        function performUpload() {
-            let total = simulationsToUpload.length;
-            if (total === 0) {
-                alert('No simulations to register.');
-                return;
-            }
-
-            let $bar = $('#uploadProgressBar');
-            let $text = $('#uploadProgressText');
-            let setProgress = function (done, failed) {
-                let pct = Math.round(done / total * 100);
-                $bar.css('width', pct + '%').attr('aria-valuenow', pct).text(pct + '%');
-                $text.text(done + ' / ' + total + (failed > 0 ? ' (' + failed + ' failed)' : ''));
-            };
-            setProgress(0, 0);
-
-            let i = 0;
-            let failures = [];
-
-            let uploadNext = function () {
-                if (i >= total) {
-                    finishUpload();
-                    return;
-                }
-                let simulation = simulationsToUpload[i];
-                simulation.device = currentDevice;
-                $.ajax({
-                    url: '/api/simulation/addSimulation',
-                    type: 'PUT',
-                    contentType: 'application/json',
-                    data: JSON.stringify(simulation),
-                    error: function (request) {
-                        failures.push((simulation.name || ('#' + i)) + ': ' + request.status + ' ' + request.responseText);
-                    },
-                    complete: function () {
-                        i++;
-                        setProgress(i, failures.length);
-                        uploadNext(); // 순차 처리 (서버 부하/순서 보장)
-                    }
-                });
-            };
-
-            let finishUpload = function () {
-                if (failures.length > 0) {
-                    CtsModal.hide('#uploadProgressModal');
-                    alert('Completed with ' + failures.length + ' failure(s):\n\n' + failures.join('\n'));
-                }
-                location.href = '/simulations?device=' + device_id;
-            };
-
-            // excel 모달을 닫고, 닫힘 완료 후 진행률 모달(입력 차단)을 띄운 뒤 업로드 시작
-            // BS5 의 hidden.bs.modal 은 네이티브 이벤트다. jQuery .one() 으로는 안 걸린다
-            CtsModal.onHidden('#excelTableModal', function () {
-                CtsModal.show('#uploadProgressModal');
-                uploadNext();
-            });
-            CtsModal.hide('#excelTableModal');
-        }
-
         function copySimulations() {
             let targets = deployTargetsTable ? deployTargetsTable.getSelectedRows().map(function (r) { return r.getData().id; }) : [];
             if (targets.length === 0) {
@@ -1006,54 +945,6 @@
         </div>
         <!-- /.page-body -->
 
-            <!-- excel table modal -->
-            <div class="modal fade" id="excelTableModal" tabindex="-1"
-                aria-labelledby="excelTableModalLabel" aria-hidden="true">
-                <div class="modal-dialog" style="max-width:fit-content">
-                    <div class="modal-content">
-                        <div class="modal-header">
-                            <h5 class="modal-title" id="excelTableModalLabel">Register New Simulations by Excel</h5>
-                        </div>
-                        <div class="modal-body">
-                            <div id="excelObjects" class="cts-tabulator" style="min-width:800px;"></div>
-                        </div>
-                        <div class="modal-footer">
-                            <button class="btn btn-outline-secondary" type="button"
-                                data-bs-dismiss="modal">
-                                Cancel
-                            </button>
-                            <button class="btn btn-outline-secondary" type="button" onclick="$('#excel').click();"><i class="fas fa-file-excel"></i> Upload</button>
-                            <button class="btn btn-primary" type="button" onclick="performUpload()"
-                                id="registerByExcel">
-                                Register
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <!-- Excel modal end -->
-
-            <!-- batch upload progress modal (입력 차단: static backdrop + keyboard off) -->
-            <div class="modal fade" id="uploadProgressModal" data-backdrop="static" data-keyboard="false"
-                tabindex="-1" aria-labelledby="uploadProgressModalLabel" aria-hidden="true">
-                <div class="modal-dialog modal-dialog-centered">
-                    <div class="modal-content">
-                        <div class="modal-header">
-                            <h5 class="modal-title" id="uploadProgressModalLabel">Registering simulations…</h5>
-                        </div>
-                        <div class="modal-body">
-                            <div class="progress" style="height: 22px;">
-                                <div id="uploadProgressBar" class="progress-bar progress-bar-striped progress-bar-animated"
-                                    role="progressbar" style="width: 0%;" aria-valuenow="0" aria-valuemin="0"
-                                    aria-valuemax="100">0%</div>
-                            </div>
-                            <div id="uploadProgressText" class="text-muted small mt-2">0 / 0</div>
-                            <div class="text-muted small mt-1">Please wait, do not close this window.</div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <!-- progress modal end -->
 
 
             <!-- Deploy simulations modal -->

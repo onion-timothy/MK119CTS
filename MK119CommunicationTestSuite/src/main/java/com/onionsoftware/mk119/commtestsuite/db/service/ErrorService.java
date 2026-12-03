@@ -217,21 +217,23 @@ public class ErrorService {
         return out;
     }
 
-    /** 일괄 등록. 다시 검사한 뒤 통과한 행만 넣는다 */
+    /** 일괄 등록. 다시 검사하고, 하나라도 걸리면 아무것도 넣지 않는다(BatchRefusedException) */
     @Transactional
     public Map<String, Object> insertBatch(Integer deviceId, List<Map<String, Object>> rows) {
         Device device = deviceRepository.findById(deviceId).orElseThrow(EntityNotFoundException::new);
         ErrorValidator.Context ctx = contextOf(device, null);
-        List<Map<String, Object>> created = new ArrayList<>();
-        List<String> failures = new ArrayList<>();
+        // 모두 먼저 검사한다. 하나라도 걸리면 아무것도 넣지 않는다(docs/BULK_ATOMICITY_PLAN.md §3)
+        List<String> problems = new ArrayList<>();
         for (int i = 0; i < rows.size(); i++) {
-            ErrorForm form = ErrorForm.fromRow(rows.get(i));
-            String label = "error #" + (i + 1) + " (" + form.getMode() + ")";
             String problem = batchProblem(rows.get(i), ctx);
             if (problem != null) {
-                failures.add(label + ": " + problem);
-                continue;
+                problems.add("error #" + (i + 1) + " (" + ErrorForm.fromRow(rows.get(i)).getMode() + "): " + problem);
             }
+        }
+        BatchRefusedException.throwIfAny(problems);
+        List<Map<String, Object>> created = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            ErrorForm form = ErrorForm.fromRow(row);
             DeviceError e = DeviceError.newOf(ErrorValidator.modeOf(form.getMode()));
             e.setDevice(device);
             apply(e, form, device);
@@ -244,7 +246,6 @@ public class ErrorService {
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("created", created);
-        out.put("failures", failures);
         return out;
     }
 

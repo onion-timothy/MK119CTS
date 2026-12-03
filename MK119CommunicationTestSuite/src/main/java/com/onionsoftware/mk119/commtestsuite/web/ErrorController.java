@@ -1,6 +1,7 @@
 package com.onionsoftware.mk119.commtestsuite.web;
 
 import com.onionsoftware.mk119.commtestsuite.db.bean.error.DeviceError;
+import com.onionsoftware.mk119.commtestsuite.db.service.AllOrNothing;
 import com.onionsoftware.mk119.commtestsuite.db.service.ErrorService;
 import com.onionsoftware.mk119.commtestsuite.io.netty.IOServer;
 import com.onionsoftware.mk119.commtestsuite.io.netty.IOServerInstances;
@@ -27,6 +28,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ErrorController {
     private final ErrorService errorService;
+    private final AllOrNothing allOrNothing;
     private final IOServerInstances ioServerInstances;
 
     /** 장비의 에러 목록(device), 또는 한 시뮬레이션을 대상으로 한 값 에러(simulation — 시뮬레이션 삭제 확인 창) */
@@ -133,13 +135,16 @@ public class ErrorController {
         }
     }
 
-    /** 일괄 등록. 다시 검사한 뒤 통과한 행만 넣는다 */
+    /** 일괄 등록. 다시 검사하고, 하나라도 걸리면 아무것도 넣지 않는다 */
     @PostMapping("/batch")
     public ResponseEntity<?> insertBatch(@RequestBody Map<String, Object> body) {
         Object deviceId = body.get("deviceId");
         if (!(deviceId instanceof Number)) return bad("Missing deviceId.");
         try {
-            return ResponseEntity.ok(errorService.insertBatch(((Number) deviceId).intValue(), rows(body.get("errors"))));
+            int id = ((Number) deviceId).intValue();
+            List<Map<String, Object>> rows = rows(body.get("errors"));
+            // 한 트랜잭션으로 넣고 스케줄은 커밋 뒤에 건다. 하나라도 걸리면 400 {error, problems}(BatchRefusedAdvice)
+            return ResponseEntity.ok(allOrNothing.run(() -> errorService.insertBatch(id, rows)));
         } catch (EntityNotFoundException e) {
             return bad("Device " + deviceId + " does not exist.");
         }

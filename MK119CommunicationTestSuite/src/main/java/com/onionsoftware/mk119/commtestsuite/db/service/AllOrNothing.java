@@ -1,9 +1,15 @@
 package com.onionsoftware.mk119.commtestsuite.db.service;
 
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.persistence.EntityManager;
+import javax.persistence.PersistenceContext;
+import javax.persistence.PersistenceException;
 import java.util.function.Supplier;
 
 /**
@@ -15,7 +21,12 @@ import java.util.function.Supplier;
  */
 @Component
 public class AllOrNothing {
+    /** 몇 행마다 영속성 컨텍스트를 비울지. 수천 행을 한 트랜잭션에 넣어도 플러시 비용이 쌓이지 않게 한다 */
+    static final int CHECKPOINT_ROWS = 200;
+
     private final TransactionTemplate tx;
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public AllOrNothing(PlatformTransactionManager transactionManager) {
         this.tx = new TransactionTemplate(transactionManager);
@@ -30,12 +41,29 @@ public class AllOrNothing {
         T result;
         try {
             result = tx.execute(status -> work.get());
+        } catch (DataAccessException | TransactionException | PersistenceException e) {
+            // 검사 뒤에 끼어든 변경(이름 유일 등)이나 DB 가 거절한 값. 전부 되돌렸으므로 거절로 알린다
+            AfterCommit.discard();
+            // 드라이버 문구의 첫 줄만 쓴다. 뒤에는 SQL 문과 매개변수 값이 통째로 붙는다(MariaDB "Query is: …")
+            String message = String.valueOf(NestedExceptionUtils.getMostSpecificCause(e).getMessage()).split("\\R", 2)[0];
+            throw new BatchRefusedException("The database refused the change: " + message);
         } catch (RuntimeException | Error e) {
             AfterCommit.discard();
             throw e;
         }
         AfterCommit.drain();
         return result;
+    }
+
+    /**
+     * 일괄 작업 안에서 n 번째 행을 넣은 뒤 부른다. {@link #CHECKPOINT_ROWS} 행마다 플러시하고 영속성 컨텍스트를 비운다.
+     * 비운 뒤의 엔터티는 detached 다 — 그 뒤에는 id 로만 참조한다(ManyToOne 은 id 만 있으면 된다).
+     */
+    public void checkpoint(int n) {
+        if (entityManager != null && n > 0 && n % CHECKPOINT_ROWS == 0) {
+            entityManager.flush();
+            entityManager.clear();
+        }
     }
 
     public void run(Runnable work) {

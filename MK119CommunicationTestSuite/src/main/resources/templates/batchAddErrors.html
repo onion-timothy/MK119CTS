@@ -412,19 +412,15 @@
                 type: 'POST',
                 contentType: 'application/json',
                 data: JSON.stringify({ deviceId: DEVICE_ID, errors: errors.map(stripRow) }),
-                success: function (res) {
-                    let failures = res.failures || [];
+                success: function () {
                     setBusy(false);
-                    if (failures.length > 0) {
-                        alert('Completed with ' + failures.length + ' failure(s):\n\n' + failures.slice(0, 30).join('\n'));
-                    }
                     sessionStorage.removeItem(SESSION_KEY);
                     location.href = '/errors?device=' + DEVICE_ID;
                 },
                 error: function (xhr) {
+                    // 하나라도 걸리면 서버는 아무것도 넣지 않는다(all-or-nothing)
                     setBusy(false);
-                    let m = xhr.responseJSON && xhr.responseJSON.error;
-                    alert('Insert failed: ' + (m || (xhr.status + ' ' + xhr.responseText)));
+                    alert(CtsBulk.failureText(xhr));
                     $('#registerBtn').prop('disabled', false);
                 }
             });
@@ -500,6 +496,7 @@
 <script src="/js/cts-table.js"></script>
 <script src="/js/cts-range.js"></script>
 <script src="/js/xlsx.full.min.js"></script>
+<script src="/js/cts-bulk.js"></script>
 <script>$(function(){ batchInit(); });</script>
 </body>
 </html></html>

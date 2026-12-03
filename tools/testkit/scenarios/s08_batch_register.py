@@ -8,6 +8,8 @@ Register 는 누르지 않는다. 검증까지만 보는 것이 목적이고, �
 input[type=file] 에 파일을 직접 꽂을 수 있다.
 """
 import json
+import socket
+import time
 import os
 import cts
 
@@ -99,9 +101,80 @@ def run(ctx):
             ctx.check(saved == [('RO', 1)], 'Read only 가 1 로 저장된다', saved)
         finally:
             cts.delete_device_tree(ua['id'])
+        check_all_or_nothing(ctx, did)
     finally:
         c.close()
         cts.delete_device_tree(did)
+
+
+def _port_open(port):
+    try:
+        socket.create_connection(('127.0.0.1', port), 1).close()
+        return True
+    except OSError:
+        return False
+
+
+def _device_ids(names):
+    return [d['id'] for d in cts.ok('/device/devices') if d['name'] in names]
+
+
+def check_all_or_nothing(ctx, did):
+    """일괄 등록은 all-or-nothing 이다. 하나라도 걸리면 아무것도 넣지 않는다(docs/BULK_ATOMICITY_PLAN.md §3)"""
+    a, b = cts.PREFIX + 's08aon_a', cts.PREFIX + 's08aon_b'
+    good = [dict(cts.device_body(a, cts.PORT_BASE + 10), communicationSettings=cts.modbus_settings())]
+    sim = {'deviceName': a, 'name': 'v', 'target': '3_1', 'interval': 1, 'enabled': 1, 'stopOnControl': 0,
+           'policies': [cts.policy(kind='STATIC', value=1)]}
+    made = []
+    try:
+        ctx.given('장비 일괄 등록에 정상 장비 %s 와, 포트가 70000 인 장비 %s 를 함께 넣는다' % (a, b))
+        bad = dict(cts.device_body(b, 70000), communicationSettings=cts.modbus_settings())
+        st, body = cts.api('/device/batchInsert', 'POST', {'groupId': 1, 'devices': good + [bad], 'simulations': [sim]})
+        made += _device_ids([a, b])
+        ctx.check(st == 400 and isinstance(body, dict) and body.get('error') == 'Nothing was saved. 1 problem(s).'
+                  and body.get('problems') == ['device %s: Invalid port range.' % b] and not made,
+                  '400 {error, problems} 로 거절하고 정상 장비도 만들지 않는다', (st, body, made))
+
+        # 검사를 통과하지만 DB 가 거절하는 행: 255자를 넘는 장비 이름(devices.name 은 255자)
+        long_name = cts.PREFIX + 'x' * 300
+        ctx.given('검사는 통과하지만 DB 가 거절하는 행(300자 이름)을 정상 장비 뒤에 둔다')
+        longrow = dict(cts.device_body(long_name, cts.PORT_BASE + 11), communicationSettings=cts.modbus_settings())
+        v = cts.ok('/device/batchValidate', 'POST', {'devices': good + [longrow], 'simulations': [sim]})
+        st, body = cts.api('/device/batchInsert', 'POST', {'groupId': 1, 'devices': good + [longrow], 'simulations': [sim]})
+        made += _device_ids([a, long_name])
+        time.sleep(1)
+        ctx.check([r.get('error') for r in v['devices']] == [None, None]
+                  and st == 400 and body.get('problems') == ["The database refused the change: Data too long for column 'name' at row 1"]
+                  and not made
+                  and not _port_open(cts.PORT_BASE + 10),
+                  '검사는 통과했지만 저장이 실패하면 전부 되돌린다. 앞 장비도 없고 포트도 열리지 않는다. 문구는 드라이버 문구의 첫 줄만(SQL 문 없이)',
+                  (st, body, made))
+
+        ctx.given('Simulation 일괄 등록(기존 장비 %d)에 정상 행과 UI16 에 담기지 않는 값(70000) 행을 함께 넣는다' % did)
+        rows = [dict(sim, name='ok1', target='3_101'), dict(sim, name='bad', target='3_102',
+                                                         policies=[cts.policy(kind='STATIC', value=70000)])]
+        before = len(cts.ok('/simulation/simulations/%d' % did))
+        st, body = cts.api('/simulation/batchInsert', 'POST', {'deviceId': did, 'simulations': rows})
+        after = len(cts.ok('/simulation/simulations/%d' % did))
+        ctx.check(st == 400 and len(body.get('problems', [])) == 1 and body['problems'][0].startswith('simulation bad:')
+                  and after == before,
+                  '400 으로 거절하고 정상 행도 넣지 않는다', (st, body, before, after))
+
+        ctx.given('Error 일괄 등록에 정상 DISCARD 행과 Frequency 200 인 행을 함께 넣는다')
+        erow = {'mode': 'DISCARD', 'frequency': 100, 'interval': 5, 'enabled': 1, 'durationSeconds': 3}
+        before = len(cts.ok('/errors?device=%d' % did))
+        st, body = cts.api('/errors/batch', 'POST', {'deviceId': did, 'errors': [erow, dict(erow, frequency=200)]})
+        after = len(cts.ok('/errors?device=%d' % did))
+        ctx.check(st == 400 and len(body.get('problems', [])) == 1 and body['problems'][0].startswith('error #2 (DISCARD):')
+                  and after == before,
+                  '400 으로 거절하고 정상 행도 넣지 않는다', (st, body, before, after))
+
+        ctx.given('같은 Error 일괄 등록에서 틀린 행을 빼고 다시 넣는다')
+        res = cts.ok('/errors/batch', 'POST', {'deviceId': did, 'errors': [erow]})
+        ctx.check(len(res.get('created', [])) == 1 and 'failures' not in res, '정상 행 하나가 들어간다', res)
+    finally:
+        for i in set(made + _device_ids([a, b])):
+            cts.delete_device_tree(i)
 
 
 # 장비 일괄 등록 엑셀을 페이지 안에서 SheetJS 로 만들어 파일 입력(%s)에 꽂는다

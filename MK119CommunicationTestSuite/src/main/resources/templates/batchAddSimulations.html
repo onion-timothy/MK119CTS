@@ -573,18 +573,15 @@
                 type: 'POST',
                 contentType: 'application/json',
                 data: JSON.stringify({ deviceId: DEVICE_ID, simulations: simulations.map(stripRow) }),
-                success: function (res) {
-                    let failures = res.failures || [];
+                success: function () {
                     setBusy(false);   // 우리가 거는 location.href 도 beforeunload 를 트리거하므로 먼저 내린다
-                    if (failures.length > 0) {
-                        alert('Completed with ' + failures.length + ' failure(s):\n\n' + failures.slice(0, 30).join('\n'));
-                    }
                     sessionStorage.removeItem(SESSION_KEY);
                     location.href = '/simulations?device=' + DEVICE_ID;
                 },
                 error: function (xhr) {
+                    // 하나라도 걸리면 서버는 아무것도 넣지 않는다(all-or-nothing)
                     setBusy(false);
-                    alert('Insert failed: ' + xhr.status + ' ' + xhr.responseText);
+                    alert(CtsBulk.failureText(xhr));
                     $('#registerBtn').prop('disabled', false);
                 }
             });
@@ -661,6 +658,7 @@
 <script src="/js/cts-table.js"></script>
 <script src="/js/cts-datatypes.js"></script>
 <script src="/js/cts-batch-rows.js"></script>
+<script src="/js/cts-bulk.js"></script>
 <script src="/js/cts-datatype-picker.js"></script>
 <script src="/js/cts-target-aid.js"></script>
 <script src="/js/xlsx.full.min.js"></script>
