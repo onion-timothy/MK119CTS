@@ -477,50 +477,19 @@
             confirmSimulationDelete(ids, 'Delete ' + rows.length + ' simulation(s)?', function () { deleteSimulationsNow(ids); });
         }
 
+        /** 한 요청으로 지운다(그것을 대상으로 한 값 에러도 함께). 하나라도 실패하면 아무것도 지우지 않는다 */
         function deleteSimulationsNow(ids) {
-            let failures = [];
-            let i = 0;
-            let next = function () {
-                if (i >= ids.length) {
-                    if (failures.length > 0) alert('Failed: ' + failures.join(', '));
-                    location.href = '/simulations?device=' + device_id;
-                    return;
-                }
-                let id = ids[i];
-                $.ajax({
-                    url: '/api/simulation/deleteSimulation/' + id,
-                    type: 'DELETE',
-                    contentType: 'application/json',
-                    error: function (r) { failures.push(id + ' (' + r.status + ')'); },
-                    complete: function () { i++; next(); }
-                });
-            };
-            next();
+            CtsBulk.post('/api/simulation/bulk/delete', { ids: ids })
+                .done(function () { location.href = '/simulations?device=' + device_id; });
         }
 
         function toggleSelectedSimulations() {
             let rows = simulationsTable.getSelectedRows();
             if (rows.length === 0) { alert('No simulations selected.'); return; }
             if (!confirm('Toggle ' + rows.length + ' simulation(s)?')) return;
-            let items = rows.map(r => ({id: r.getData().id, enabled: r.getData().enabled}));
-            let failures = [];
-            let i = 0;
-            let next = function () {
-                if (i >= items.length) {
-                    if (failures.length > 0) alert('Failed: ' + failures.join(', '));
-                    location.href = '/simulations?device=' + device_id;
-                    return;
-                }
-                let it = items[i];
-                $.ajax({
-                    url: '/api/simulation/setEnabled/' + it.id + '/' + (it.enabled === 1 ? 0 : 1),
-                    type: 'POST',
-                    contentType: 'application/json',
-                    error: function (r) { failures.push(it.id + ' (' + r.status + ')'); },
-                    complete: function () { i++; next(); }
-                });
-            };
-            next();
+            let items = rows.map(r => ({ id: r.getData().id, enabled: r.getData().enabled === 1 ? 0 : 1 }));
+            CtsBulk.post('/api/simulation/bulk/enabled', { items: items })
+                .done(function () { location.href = '/simulations?device=' + device_id; });
         }
 
         function openDeployModal() {

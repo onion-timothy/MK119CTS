@@ -161,6 +161,7 @@
 <th:block th:replace="~{fragments/tabler :: scripts}"></th:block>
 <script src="/plugins/tabulator/js/tabulator.min.js"></script>
 <script src="/js/cts-table.js"></script>
+<script src="/js/cts-bulk.js"></script>
 <script th:inline="javascript">
     const SELECTED_ON_LOAD = /*[[${selectedDefinition}]]*/ null;
     /** 편집기가 저장 전 문서를 받아 가는 자리 (sessionStorage) — js/cts-protocol-editor.js 와 짝 */
@@ -295,22 +296,14 @@
     function checkedIds() { return defs.map(d => d.id).filter(id => checked.has(id)); }
 
     // ── 동작 ───────────────────────────────────────────────────────
+    /** 한 요청으로 지운다. 하나라도 장비가 쓰고 있으면 아무것도 지우지 않고 이유를 보여 준다 */
     function deleteDefs(ids) {
         if (!ids.length) { alert('Check the definitions to delete first.'); return; }
         const names = ids.map(id => (defs.find(d => d.id === id) || {}).name).filter(Boolean);
         if (!confirm('Delete ' + (ids.length === 1 ? '"' + names[0] + '"' : ids.length + ' definitions') + '? This cannot be undone.')) return;
-        const failures = [];
-        let p = $.Deferred().resolve().promise();
-        ids.forEach(function (id) {
-            p = p.then(function () {
-                return api('DELETE', '/api/protocols/' + id).then(function () { checked.delete(id); },
-                    function (xhr) { failures.push(errorText(xhr)); return $.Deferred().resolve(); });
-            });
-        });
-        p.then(function () {
-            if (failures.length) alert(failures.join('\n\n'));
-            loadList();
-        });
+        CtsBulk.post('/api/protocols/bulk/delete', { ids: ids })
+            .done(function () { ids.forEach(id => checked.delete(id)); })
+            .always(function () { loadList(); });
     }
 
     function duplicate(id) {

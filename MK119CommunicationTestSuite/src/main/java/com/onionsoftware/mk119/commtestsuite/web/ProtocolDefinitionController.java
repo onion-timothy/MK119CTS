@@ -2,6 +2,9 @@ package com.onionsoftware.mk119.commtestsuite.web;
 
 import com.onionsoftware.mk119.commtestsuite.db.bean.Device;
 import com.onionsoftware.mk119.commtestsuite.db.bean.ProtocolDefinition;
+import com.onionsoftware.mk119.commtestsuite.db.service.AfterCommit;
+import com.onionsoftware.mk119.commtestsuite.db.service.AllOrNothing;
+import com.onionsoftware.mk119.commtestsuite.db.service.BatchRefusedException;
 import com.onionsoftware.mk119.commtestsuite.db.service.ProtocolDefinitionChecker;
 import com.onionsoftware.mk119.commtestsuite.db.service.ProtocolDefinitionService;
 import com.onionsoftware.mk119.commtestsuite.protocol.DefinitionRegistry;
@@ -27,6 +30,7 @@ public class ProtocolDefinitionController {
     private final ProtocolDefinitionChecker checker;
     /** 저장하면 바꿔 끼운다 — 그 정의를 쓰는 장비는 연결을 유지한 채 다음 요청부터 새 판을 쓴다 */
     private final DefinitionRegistry registry;
+    private final AllOrNothing allOrNothing;
 
     // ── 조회 ─────────────────────────────────────────────────────────────
 
@@ -140,6 +144,38 @@ public class ProtocolDefinitionController {
         service.delete(id);
         registry.remove(id);
         return ok(Collections.singletonMap("id", id));
+    }
+
+    /**
+     * 여러 정의 삭제 {@code {"ids": [...]}}. 하나라도 없거나 장비가 쓰고 있으면 아무것도 지우지 않는다.
+     * 한 트랜잭션이고 캐시(DefinitionRegistry)는 커밋 뒤에 비운다. docs/BULK_ATOMICITY_PLAN.md §3 B6
+     */
+    @PostMapping("/bulk/delete")
+    public ResponseEntity<?> deleteMany(@RequestBody Map<String, Object> body) {
+        List<Integer> ids = BulkRequest.ids(body, "Check the definitions to delete first.");
+        List<String> problems = new ArrayList<>();
+        for (Integer id : ids) {
+            Optional<ProtocolDefinition> d = service.select(id);
+            if (!d.isPresent()) {
+                problems.add("Protocol definition " + id + " does not exist.");
+                continue;
+            }
+            List<Device> users = service.usedBy(id);
+            if (!users.isEmpty()) {
+                StringBuilder names = new StringBuilder();
+                for (Device u : users) names.append(names.length() == 0 ? "" : ", ").append(u.getName());
+                problems.add("\"" + d.get().getName() + "\" is used by " + users.size()
+                        + (users.size() == 1 ? " device" : " devices") + " (" + names + "). Choose another definition for them first.");
+            }
+        }
+        BatchRefusedException.throwIfAny(problems);
+        return ok(allOrNothing.run(() -> {
+            for (Integer id : ids) {
+                service.delete(id);
+                AfterCommit.run(() -> registry.remove(id));
+            }
+            return Collections.singletonMap("deleted", ids.size());
+        }));
     }
 
     @PostMapping("/{id}/duplicate")

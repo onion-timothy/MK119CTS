@@ -178,29 +178,22 @@ public class ApiController {
         return null;
     }
 
+    /**
+     * 그룹과 그 아래 하위 그룹·장비 전부를 한 트랜잭션으로 지운다. 도중에 실패하면 아무것도 지우지 않는다.
+     * 예전에는 장비마다 따로 트랜잭션이라 중간에 실패하면 일부만 지워졌다. docs/BULK_ATOMICITY_PLAN.md §3 B7
+     */
     @RequestMapping(value = "/group/deleteGroup/{id}", method = RequestMethod.DELETE)
     public Integer deleteGroup(@PathVariable Integer id) {
-        deleteGroupAndDeviceRecursively(id);
-
-        List<Device> devices = deviceService.selectDevicesByGroupId(id);
-        for (Device device : devices) {
-            deviceService.deleteDevice(device.getId());
-        }
-        groupService.deleteGroup(id);
-
+        if (id != null && id == 1) throw new BatchRefusedException("ROOT cannot be deleted.");
+        allOrNothing.run(() -> deleteGroupTree(id));
         return id;
     }
 
-    public void deleteGroupAndDeviceRecursively(int groupId) {
-        List<Group> groups = groupService.selectGroupsByParentGroupId(groupId);
-        for (Group group : groups) {
-            List<Device> devices = deviceService.selectDevicesByGroupId(group.getId());
-            for (Device device : devices) {
-                deviceService.deleteDevice(device.getId());
-            }
-            groupService.deleteGroup(group.getId());
-            deleteGroupAndDeviceRecursively(group.getId());
-        }
+    /** 하위 그룹부터(깊은 쪽부터) 지운다. 장비를 먼저 지워야 Simulation·Error·Test Plan Action 이 함께 정리된다 */
+    private void deleteGroupTree(int groupId) {
+        for (Group child : groupService.selectGroupsByParentGroupId(groupId)) deleteGroupTree(child.getId());
+        for (Device device : deviceService.selectDevicesByGroupId(groupId)) deviceService.deleteDevice(device.getId());
+        groupService.deleteGroup(groupId);
     }
 
     @RequestMapping(value = "/group/renameGroup", method = RequestMethod.POST)
@@ -978,6 +971,35 @@ public class ApiController {
         return ResponseEntity.ok(device);
     }
 
+    /** 여러 장비 삭제 {@code {"ids": [...]}}. 한 트랜잭션이고 하나라도 실패하면 아무것도 지우지 않는다. 사라진 Test Plan 이름을 돌려준다 */
+    @RequestMapping(value = "/device/bulk/delete", method = RequestMethod.POST)
+    public Map<String, Object> deleteDevices(@RequestBody Map<String, Object> body) {
+        List<Integer> ids = BulkRequest.ids(body, "No devices selected.");
+        List<String> problems = new ArrayList<>();
+        for (Integer id : ids) if (deviceService.getDevice(id) == null) problems.add("Device " + id + " does not exist.");
+        BatchRefusedException.throwIfAny(problems);
+        return allOrNothing.run(() -> {
+            List<String> dropped = new ArrayList<>();
+            for (Integer id : ids) dropped.addAll(deviceService.deleteDevice(id));
+            Map<String, Object> out = BulkRequest.result("deleted", ids.size());
+            out.put("deletedPlans", dropped);
+            return out;
+        });
+    }
+
+    /** 여러 장비 켜기/끄기 {@code {"items": [{"id", "enabled"}]}}. 한 트랜잭션이고, 장비를 내리고 올리는 일은 커밋 뒤에 한다 */
+    @RequestMapping(value = "/device/bulk/enabled", method = RequestMethod.POST)
+    public Map<String, Object> setDevicesEnabled(@RequestBody Map<String, Object> body) {
+        List<String> problems = new ArrayList<>();
+        Map<Integer, Integer> items = BulkRequest.enabled(body, "Device", "No devices selected.", problems);
+        for (Integer id : items.keySet()) if (deviceService.getDevice(id) == null) problems.add("Device " + id + " does not exist.");
+        BatchRefusedException.throwIfAny(problems);
+        return allOrNothing.run(() -> {
+            items.forEach((id, enabled) -> deviceService.updateDeviceEnabled(enabled, id));
+            return BulkRequest.result("updated", items.size());
+        });
+    }
+
     @RequestMapping(value = "/device/getEnabled/{id}", method = RequestMethod.GET)
     public Boolean selectDeviceEnabled(@PathVariable Integer id) {
         return deviceService.selectDeviceEnabled(id);
@@ -1043,6 +1065,46 @@ public class ApiController {
     public Integer deleteSimulation(@PathVariable Integer id) {
         simulationService.deleteSimulation(id);
         return id;
+    }
+
+    /** 여러 Simulation 삭제 {@code {"ids": [...]}}. 그것을 대상으로 한 값 에러도 함께 지운다. 한 트랜잭션 */
+    @RequestMapping(value = "/simulation/bulk/delete", method = RequestMethod.POST)
+    public Map<String, Object> deleteSimulations(@RequestBody Map<String, Object> body) {
+        List<Integer> ids = BulkRequest.ids(body, "No simulations selected.");
+        BatchRefusedException.throwIfAny(missingSimulations(ids));
+        return allOrNothing.run(() -> {
+            for (Integer id : ids) simulationService.deleteSimulation(id);
+            return BulkRequest.result("deleted", ids.size());
+        });
+    }
+
+    /** 여러 Simulation 켜기/끄기 {@code {"items": [{"id", "enabled"}]}}. 한 트랜잭션이고 시작·정지는 커밋 뒤에 한다 */
+    @RequestMapping(value = "/simulation/bulk/enabled", method = RequestMethod.POST)
+    public Map<String, Object> setSimulationsEnabled(@RequestBody Map<String, Object> body) {
+        List<String> problems = new ArrayList<>();
+        Map<Integer, Integer> items = BulkRequest.enabled(body, "Simulation", "No simulations selected.", problems);
+        problems.addAll(missingSimulations(new ArrayList<>(items.keySet())));
+        BatchRefusedException.throwIfAny(problems);
+        return allOrNothing.run(() -> {
+            items.forEach((id, enabled) -> {
+                Simulation simulation = simulationService.selectSimulation(id);
+                simulation.setEnabled(enabled);
+                simulationService.updateSimulation(simulation);
+            });
+            return BulkRequest.result("updated", items.size());
+        });
+    }
+
+    private List<String> missingSimulations(List<Integer> ids) {
+        List<String> out = new ArrayList<>();
+        for (Integer id : ids) {
+            try {
+                simulationService.selectSimulation(id);
+            } catch (EntityNotFoundException e) {
+                out.add("Simulation " + id + " does not exist.");
+            }
+        }
+        return out;
     }
 
     @RequestMapping(value = "/simulation/getEnabled/{id}", method = RequestMethod.GET)

@@ -309,50 +309,18 @@
             let rows = errorsTable.getSelectedRows();
             if (rows.length === 0) { alert('No errors selected.'); return; }
             if (!confirm('Delete ' + rows.length + ' error(s)?')) return;
-            let ids = rows.map(r => r.getData().id);
-            let failures = [];
-            let i = 0;
-            let next = function () {
-                if (i >= ids.length) {
-                    if (failures.length > 0) alert('Failed: ' + failures.join(', '));
-                    location.href = '/errors?device=' + device_id;
-                    return;
-                }
-                let id = ids[i];
-                $.ajax({
-                    url: '/api/errors/' + id,
-                    type: 'DELETE',
-                    error: function (r) { failures.push(id + ' (' + r.status + ')'); },
-                    complete: function () { i++; next(); }
-                });
-            };
-            next();
+            // 한 요청 = 트랜잭션 하나. 하나라도 실패하면 아무것도 지우지 않는다
+            CtsBulk.post('/api/errors/bulk/delete', { ids: rows.map(r => r.getData().id) })
+                .done(function () { location.href = '/errors?device=' + device_id; });
         }
 
         function toggleSelectedErrors() {
             let rows = errorsTable.getSelectedRows();
             if (rows.length === 0) { alert('No errors selected.'); return; }
             if (!confirm('Toggle ' + rows.length + ' error(s)?')) return;
-            let items = rows.map(r => ({id: r.getData().id, enabled: r.getData().enabled}));
-            let failures = [];
-            let i = 0;
-            let next = function () {
-                if (i >= items.length) {
-                    if (failures.length > 0) alert('Failed: ' + failures.join(', '));
-                    location.href = '/errors?device=' + device_id;
-                    return;
-                }
-                let it = items[i];
-                $.ajax({
-                    url: '/api/errors/' + it.id + '/enabled',
-                    type: 'PUT',
-                    contentType: 'application/json',
-                    data: JSON.stringify({ enabled: it.enabled === 1 ? 0 : 1 }),
-                    error: function (r) { failures.push(it.id + ' (' + r.status + ')'); },
-                    complete: function () { i++; next(); }
-                });
-            };
-            next();
+            let items = rows.map(r => ({ id: r.getData().id, enabled: r.getData().enabled === 1 ? 0 : 1 }));
+            CtsBulk.post('/api/errors/bulk/enabled', { items: items })
+                .done(function () { location.href = '/errors?device=' + device_id; });
         }
 
         function openDeployModal() {

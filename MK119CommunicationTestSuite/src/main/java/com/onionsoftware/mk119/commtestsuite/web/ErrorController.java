@@ -2,6 +2,7 @@ package com.onionsoftware.mk119.commtestsuite.web;
 
 import com.onionsoftware.mk119.commtestsuite.db.bean.error.DeviceError;
 import com.onionsoftware.mk119.commtestsuite.db.service.AllOrNothing;
+import com.onionsoftware.mk119.commtestsuite.db.service.BatchRefusedException;
 import com.onionsoftware.mk119.commtestsuite.db.service.ErrorService;
 import com.onionsoftware.mk119.commtestsuite.io.netty.IOServer;
 import com.onionsoftware.mk119.commtestsuite.io.netty.IOServerInstances;
@@ -94,6 +95,42 @@ public class ErrorController {
     public ResponseEntity<?> delete(@PathVariable Integer id) {
         errorService.deleteError(id);
         return ok();
+    }
+
+    /** 여러 에러 삭제 {@code {"ids": [...]}}. 한 트랜잭션이고 하나라도 실패하면 아무것도 지우지 않는다 */
+    @PostMapping("/bulk/delete")
+    public ResponseEntity<?> deleteMany(@RequestBody Map<String, Object> body) {
+        List<Integer> ids = BulkRequest.ids(body, "No errors selected.");
+        BatchRefusedException.throwIfAny(missing(ids));
+        return ResponseEntity.ok(allOrNothing.run(() -> {
+            for (Integer id : ids) errorService.deleteError(id);
+            return BulkRequest.result("deleted", ids.size());
+        }));
+    }
+
+    /** 여러 에러 켜기/끄기 {@code {"items": [{"id", "enabled"}]}}. 한 트랜잭션이고 스케줄은 커밋 뒤에 건다 */
+    @PostMapping("/bulk/enabled")
+    public ResponseEntity<?> setEnabledMany(@RequestBody Map<String, Object> body) {
+        List<String> problems = new ArrayList<>();
+        Map<Integer, Integer> items = BulkRequest.enabled(body, "Error", "No errors selected.", problems);
+        problems.addAll(missing(new ArrayList<>(items.keySet())));
+        BatchRefusedException.throwIfAny(problems);
+        return ResponseEntity.ok(allOrNothing.run(() -> {
+            items.forEach((id, enabled) -> errorService.setEnabled(id, enabled));
+            return BulkRequest.result("updated", items.size());
+        }));
+    }
+
+    private List<String> missing(List<Integer> ids) {
+        List<String> out = new ArrayList<>();
+        for (Integer id : ids) {
+            try {
+                errorService.selectErrorById(id);
+            } catch (EntityNotFoundException e) {
+                out.add("Error " + id + " does not exist.");
+            }
+        }
+        return out;
     }
 
     /** 켜고 끄기 {@code {"enabled": 0|1}} */

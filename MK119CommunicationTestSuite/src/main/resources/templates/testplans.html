@@ -178,6 +178,7 @@
 <th:block th:replace="~{fragments/tabler :: scripts}"></th:block>
 <script src="/plugins/tabulator/js/tabulator.min.js"></script>
 <script src="/js/cts-table.js"></script>
+<script src="/js/cts-bulk.js"></script>
 <script src="/js/xlsx.full.min.js"></script>
 <script src="/js/testplan-timeline.js"></script>
 <script th:inline="javascript">
@@ -502,29 +503,15 @@
     function deletePlan() { deletePlans([selectedId]); }
 
     /** 하나씩 차례로 지운다. 실행 중인 Plan 은 서버가 거절한다(P4) — 실패로 모아 보여 준다 */
+    /** 한 요청으로 지운다. 하나라도 없거나 실행 중이면(P4) 아무것도 지우지 않고 이유를 보여 준다 */
     function deletePlans(ids) {
         if (!ids.length) { alert('No plans selected.'); return; }
         const one = ids.length === 1 && plans.find(p => p.id === ids[0]);
         if (!confirm(one ? 'Delete "' + one.name + '"? Its run history is deleted too.'
                          : 'Delete ' + ids.length + ' plan(s)? Their run history is deleted too.')) return;
-        const failures = [];
-        let i = 0;
-        const next = function () {
-            if (i >= ids.length) {
-                if (failures.length) alert('Failed:\n' + failures.join('\n'));
-                loadPlans();
-                return;
-            }
-            const id = ids[i++];
-            api('DELETE', '/api/testplans/' + id)
-                .done(function () { checked.delete(id); })
-                .fail(function (x) {
-                    const p = plans.find(q => q.id === id);
-                    failures.push((p ? p.name : '#' + id) + ': ' + errorText(x));
-                })
-                .always(next);
-        };
-        next();
+        CtsBulk.post('/api/testplans/bulk/delete', { ids: ids })
+            .done(function () { ids.forEach(id => checked.delete(id)); })
+            .always(function () { loadPlans(); });
     }
     function duplicatePlan() {
         const names = new Set(plans.map(p => p.name));

@@ -4,6 +4,7 @@
  * docs/BULK_ATOMICITY_PLAN.md §3.2
  *
  *   CtsBulk.failureText(xhr)  alert 에 띄울 글. problems 는 30개까지 적고 나머지는 개수만 적는다
+ *   CtsBulk.post(url, body)   JSON 으로 보내고, 실패하면 failureText 를 alert 로 띄운다. jqXHR 을 돌려준다
  */
 (function (global) {
     const SHOWN = 30;
@@ -19,5 +20,10 @@
         return 'Failed: ' + (xhr ? xhr.status + ' ' + xhr.responseText : 'no response');
     }
 
-    global.CtsBulk = { failureText };
+    function post(url, body) {
+        return $.ajax({ url: url, type: 'POST', contentType: 'application/json', data: JSON.stringify(body) })
+            .fail(function (xhr) { alert(failureText(xhr)); });
+    }
+
+    global.CtsBulk = { failureText, post };
 })(window);

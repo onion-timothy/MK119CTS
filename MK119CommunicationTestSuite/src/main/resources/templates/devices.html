@@ -262,7 +262,8 @@
                                     location.href = '/devices?group=' + group;
                                 },
                                 error: function (request) {
-                                    alert(request.status + request.responseText);
+                                    // 하위 그룹·장비까지 한 트랜잭션이다. 실패하면 아무것도 지우지 않았다
+                                    alert(CtsBulk.failureText(request));
                                 }
                             });
                         }
@@ -349,30 +350,15 @@
             footerContents.insertBefore(el, footerContents.firstChild);
         }
 
+        /** 고른 장비를 각각 반대로 켜고 끈다. 요청 하나 = 트랜잭션 하나(하나라도 실패하면 아무것도 바뀌지 않는다) */
         function toggleSelectedDevices() {
             let rows = devicesTable.getSelectedRows();
             if (rows.length === 0) { alert('No devices selected.'); return; }
             if (!confirm('Toggle ' + rows.length + ' device(s)?')) return;
-            let items = rows.map(function (r) { return {id: r.getData().id, enabled: r.getData().enabled}; });
+            let items = rows.map(function (r) { return { id: r.getData().id, enabled: r.getData().enabled === 1 ? 0 : 1 }; });
             let groupId = tree.selected().split("_")[1];
-            let failures = [];
-            let i = 0;
-            let next = function () {
-                if (i >= items.length) {
-                    if (failures.length > 0) alert('Failed: ' + failures.join(', '));
-                    location.href = '/devices?group=' + groupId;
-                    return;
-                }
-                let it = items[i];
-                $.ajax({
-                    url: '/api/device/setEnabled/' + it.id + '/' + (it.enabled === 1 ? 0 : 1),
-                    type: 'POST',
-                    contentType: 'application/json',
-                    error: function (r) { failures.push(it.id + ' (' + r.status + ')'); },
-                    complete: function () { i++; next(); }
-                });
-            };
-            next();
+            CtsBulk.post('/api/device/bulk/enabled', { items: items })
+                .done(function () { location.href = '/devices?group=' + groupId; });
         }
 
         // 디바이스를 지우면 딸린 것도 함께 사라진다. 목록까지 보여 주면 길어지므로 무엇이
@@ -418,40 +404,14 @@
             });
         }
 
+        /** 고른 장비를 한 요청으로 지운다. 하나라도 실패하면 아무것도 지우지 않는다 */
         function deleteDevicesNow(rows) {
             let ids = rows.map(function (r) { return r.getData().id; });
             let groupId = tree.selected().split("_")[1];
-            let failures = [];
-            let droppedPlans = [];
-            let i = 0;
-
-            let next = function () {
-                if (i >= ids.length) {
-                    if (failures.length > 0) {
-                        alert('Failed to delete: ' + failures.join(', '));
-                    }
-                    notifyDroppedPlans(droppedPlans);
-                    location.href = '/devices?group=' + groupId;
-                    return;
-                }
-                let id = ids[i];
-                $.ajax({
-                    url: '/api/device/deleteDevice/' + id,
-                    type: 'DELETE',
-                    contentType: 'application/json',
-                    success: function (res) {
-                        droppedPlans = droppedPlans.concat((res && res.deletedPlans) || []);
-                    },
-                    error: function (request) {
-                        failures.push(id + ' (' + request.status + ')');
-                    },
-                    complete: function () {
-                        i++;
-                        next();
-                    }
-                });
-            };
-            next();
+            CtsBulk.post('/api/device/bulk/delete', { ids: ids }).done(function (res) {
+                notifyDroppedPlans((res && res.deletedPlans) || []);
+                location.href = '/devices?group=' + groupId;
+            });
         }
 
         function bindTreeSearch() {
@@ -679,6 +639,7 @@
 <th:block th:replace="~{fragments/tabler :: tree-scripts}"></th:block>
 <script src="/plugins/tabulator/js/tabulator.min.js"></script>
 <script src="/js/cts-table.js"></script>
+<script src="/js/cts-bulk.js"></script>
 <script src="/js/xlsx.full.min.js"></script>
 <script src="/js/cts-batch-rows.js"></script>
 </body>

@@ -4,6 +4,9 @@ import com.onionsoftware.mk119.commtestsuite.db.bean.Device;
 import com.onionsoftware.mk119.commtestsuite.db.bean.TestPlan;
 import com.onionsoftware.mk119.commtestsuite.db.bean.TestPlanAction;
 import com.onionsoftware.mk119.commtestsuite.db.bean.TestPlanRun;
+import com.onionsoftware.mk119.commtestsuite.db.service.AfterCommit;
+import com.onionsoftware.mk119.commtestsuite.db.service.AllOrNothing;
+import com.onionsoftware.mk119.commtestsuite.db.service.BatchRefusedException;
 import com.onionsoftware.mk119.commtestsuite.db.service.DeviceService;
 import com.onionsoftware.mk119.commtestsuite.db.service.TestPlanService;
 import com.onionsoftware.mk119.commtestsuite.db.service.TestPlanValidator;
@@ -34,6 +37,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class TestPlanController {
     private final TestPlanService testPlanService;
+    private final AllOrNothing allOrNothing;
     private final TestPlanValidator testPlanValidator;
     private final TestPlanRunner testPlanRunner;
     private final TestPlanScheduler testPlanScheduler;
@@ -124,6 +128,29 @@ public class TestPlanController {
         testPlanScheduler.unregister(id);
         testPlanService.deleteTestPlan(id);
         return ok(Collections.singletonMap("id", id));
+    }
+
+    /**
+     * 여러 Plan 삭제 {@code {"ids": [...]}}. 하나라도 없거나 실행 중이면(P4) 아무것도 지우지 않는다.
+     * 한 트랜잭션이고 스케줄은 커밋 뒤에 내린다. docs/BULK_ATOMICITY_PLAN.md §3 B5
+     */
+    @PostMapping("/bulk/delete")
+    public ResponseEntity<?> deleteMany(@RequestBody Map<String, Object> body) {
+        List<Integer> ids = BulkRequest.ids(body, "No plans selected.");
+        List<String> problems = new ArrayList<>();
+        for (Integer id : ids) {
+            Optional<TestPlan> plan = testPlanService.selectTestPlan(id);
+            if (!plan.isPresent()) problems.add("Test plan " + id + " does not exist.");
+            else if (testPlanRunner.isRunning(id)) problems.add("\"" + plan.get().getName() + "\" is running. Stop it first.");
+        }
+        BatchRefusedException.throwIfAny(problems);
+        return ok(allOrNothing.run(() -> {
+            for (Integer id : ids) {
+                testPlanService.deleteTestPlan(id);
+                AfterCommit.run(() -> testPlanScheduler.unregister(id));
+            }
+            return Collections.singletonMap("deleted", ids.size());
+        }));
     }
 
     /** 스케줄 켜기/끄기. 실행 중에도 된다(진행 중인 실행에는 영향이 없다). interval 은 켜는 순간 한 번 돈다. */
