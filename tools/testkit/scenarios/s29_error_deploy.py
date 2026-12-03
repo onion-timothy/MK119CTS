@@ -1,7 +1,8 @@
-"""S29 — 에러 REST 검사와 다른 장비로 복사(Deploy).
+"""S29 — 에러 REST 검사와 다른 장비로 Deploy.
 
 에러는 /api/errors 로 다룬다. 만들기·고치기는 편집기와 같은 검사(ErrorValidator)를 지난다.
-Deploy 는 고른 에러를 같은 프로토콜 장비로 복사하고, 값 에러는 대상 장비에서 같은 이름의 시뮬레이션을 찾는다.
+Deploy 는 고른 에러를 같은 프로토콜 장비에 만들고, 값 에러는 대상 장비에서 같은 이름의 시뮬레이션을 찾는다.
+하나라도 걸리면 어느 장비에도 만들지 않는다(docs/BULK_ATOMICITY_PLAN.md §3).
 설계: docs/ERROR_SCHEMA_REDESIGN.md
 """
 import cts
@@ -43,12 +44,16 @@ def run(ctx):
                   '모드는 저장한 뒤 바꿀 수 없다 (모드마다 테이블이 다르다)', '%s %s' % (status, body))
 
         # ── Deploy ──────────────────────────────────────────────────
-        ctx.given('A 의 두 에러를 B(시뮬레이션 v 있음)와 C(시뮬레이션 v 없음)로 복사한다: POST /api/errors/copy')
-        res = cts.ok('/errors/copy', 'POST', {'errorIds': [e1, e2], 'targetDeviceIds': [b, c]})
-        ctx.check(len(res['created']) == 3,
-                  'B 에 둘, C 에 DISCARD 하나가 만들어진다', '%d개: %s' % (len(res['created']), res['created']))
-        ctx.check(len(res['failures']) == 1 and 'Simulation "v" does not exist on this device.' in res['failures'][0],
-                  'C 에는 같은 이름의 시뮬레이션이 없어 SIMULATION 에러는 실패로 알린다', res['failures'])
+        ctx.given('A 의 두 에러를 B(시뮬레이션 v 있음)와 C(시뮬레이션 v 없음)로 deploy 한다: POST /api/errors/deploy')
+        st, body = cts.api('/errors/deploy', 'POST', {'errorIds': [e1, e2], 'targetDeviceIds': [b, c]})
+        ctx.check(st == 400 and len(body.get('problems', [])) == 1
+                  and 'Simulation "v" does not exist on this device.' in body['problems'][0]
+                  and cts.errors(b) == [] and cts.errors(c) == [],
+                  'C 에는 같은 이름의 시뮬레이션이 없어 전체를 거절하고, B 에도 만들지 않는다(all-or-nothing)', (st, body))
+
+        ctx.given('C 를 빼고 B 에만 deploy 한다')
+        res = cts.ok('/errors/deploy', 'POST', {'errorIds': [e1, e2], 'targetDeviceIds': [b]})
+        ctx.check(len(res['created']) == 2, 'B 에 둘이 만들어진다', '%d개: %s' % (len(res['created']), res['created']))
         copied = [e for e in cts.errors(b) if e['mode'] == 'SIMULATION']
         ctx.check(len(copied) == 1 and copied[0]['target'] == '3_20' and copied[0]['value'] == 99,
                   'B 의 SIMULATION 에러는 B 자신의 시뮬레이션 v(3_20)를 가리킨다', copied)

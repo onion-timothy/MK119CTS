@@ -476,21 +476,6 @@ public class SimulationService {
         return out.toString();
     }
 
-    public void copySimulations(Integer copyTo, Integer device_id) {
-        List<Simulation> orig = simulationRepository.findSimulationsByDeviceId(device_id);
-        Device device = deviceService.selectDevice(copyTo);
-        for (Simulation s : orig) {
-            Simulation simulation = s.clone();
-            simulation.setDevice(device);
-            normalizeTarget(simulation, device);
-            simulationRepository.save(simulation);
-            if (simulation.getEnabled() == Simulation.ENABLED) {
-                startSimulation(device, simulation);
-            }
-        }
-        reindexDevice(copyTo);
-    }
-
     /**
      * 현재 활성 그룹 스케줄 수에 맞춰 풀 사이즈를 동적으로 조정한다.
      * 최소 풀 사이즈는 5, 최대는 활성 그룹 수 + 여유분(2)으로 설정한다.

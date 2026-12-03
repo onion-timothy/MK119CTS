@@ -112,10 +112,10 @@ def run(ctx):
                            [cts.policy(kind='STATIC', value=22)], interval=10)
         time.sleep(2)
         src = cts.ok('/simulation/simulations/%d' % did)
-        st, _ = cts.api('/simulation/copySimulation/%d' % did, 'PUT', [did2])
+        st, _ = cts.api('/simulation/deploy', 'POST', {'sourceDeviceId': did, 'targetDeviceIds': [did2]})
         ctx.given('첫 장비에 STATIC 2건(3_90=11, 3_91=22, 주기 10초)을 등록한 뒤, '
-                  'Deploy to... 로 두 번째 장비에 복사한다 '
-                  '(PUT /api/simulation/copySimulation/{srcId} 본문 [dstId])')
+                  'Deploy to... 로 두 번째 장비에 deploy 한다 '
+                  '(POST /api/simulation/deploy {sourceDeviceId, targetDeviceIds})')
         ctx.check(200 <= st < 300, 'HTTP 200 으로 수용된다', st)
         time.sleep(3)
         dst = cts.ok('/simulation/simulations/%d' % did2)
@@ -127,6 +127,20 @@ def run(ctx):
                   'target 이 하나도 빠지지 않고 그대로 복사된다',
                   '%s (원본 %s)' % (sorted(s['target'] for s in dst),
                                    sorted(s['target'] for s in src)))
+
+        # all-or-nothing: 대상 하나라도 걸리면 어느 장비에도 만들지 않는다
+        did3 = cts.add_device(cts.PREFIX + 's13c', cts.PORT_BASE + 47)['id']
+        try:
+            ctx.given('새 장비 s13c 와, 이미 같은 이름(dep1·dep2)이 있는 두 번째 장비를 함께 골라 다시 deploy 한다')
+            st, body = cts.api('/simulation/deploy', 'POST', {'sourceDeviceId': did, 'targetDeviceIds': [did3, did2]})
+            n3 = len(cts.ok('/simulation/simulations/%d' % did3))
+            n2 = len(cts.ok('/simulation/simulations/%d' % did2))
+            ctx.check(st == 400 and len(body.get('problems', [])) == 2
+                      and all('is already used on this device' in p_ for p_ in body['problems'])
+                      and n3 == 0 and n2 == len(src),
+                      '400 으로 거절하고 겹치지 않는 s13c 에도 만들지 않는다(all-or-nothing)', (st, body, n3, n2))
+        finally:
+            cts.delete_device_tree(did3)
     finally:
         if c:
             c.close()

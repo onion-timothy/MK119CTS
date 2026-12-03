@@ -230,7 +230,7 @@
             bindSimulationsSearch();
             bindSimulationsToolbarActions();
             bindDeployTargetsToolbar();
-            $('#simulationCopyModal').on('shown.bs.modal', initDeployTargetsTable);
+            $('#deployModal').on('shown.bs.modal', initDeployTargetsTable);
 
             // 값 변경 모달: 열리면 보이는 첫 입력에 포커스하고 기존 값을 선택해 바로 덮어쓸 수 있게 한다
             $('#valModal').on('shown.bs.modal', function () {
@@ -432,8 +432,8 @@
                     deleteSelectedSimulations();
                 } else if (action === 'toggle') {
                     toggleSelectedSimulations();
-                } else if (action === 'copy') {
-                    openCopySimulationsModal();
+                } else if (action === 'deploy') {
+                    openDeployModal();
                 }
             });
         }
@@ -450,7 +450,7 @@
             el.innerHTML =
                 '<button type="button" class="btn btn-sm btn-outline-secondary" data-action="add"><i class="fas fa-plus"></i> <span class="btn-text">Add</span></button>' +
                 '<button type="button" class="btn btn-sm btn-outline-secondary" data-action="batchAdd"><i class="fas fa-file-excel"></i> <span class="btn-text">Batch Add</span></button>' +
-                '<button type="button" class="btn btn-sm btn-outline-secondary" data-action="copy"><i class="fas fa-upload"></i> <span class="btn-text">Deploy to...</span></button>';
+                '<button type="button" class="btn btn-sm btn-outline-secondary" data-action="deploy"><i class="fas fa-upload"></i> <span class="btn-text">Deploy to...</span></button>';
             footerContents.insertBefore(el, footerContents.firstChild);
         }
 
@@ -523,7 +523,7 @@
             next();
         }
 
-        function openCopySimulationsModal() {
+        function openDeployModal() {
             if (!currentDevice) { alert('Select a device first.'); return; }
             deployCandidates = devices
                 .filter(function (d) {
@@ -532,7 +532,7 @@
                 .map(function (d) {
                     return { id: d.id, name: d.name, group: (d.group && d.group.name) ? d.group.name : '' };
                 });
-            CtsModal.show('#simulationCopyModal');
+            CtsModal.show('#deployModal');
         }
 
         function initDeployTargetsTable() {
@@ -619,60 +619,35 @@
             }
         }
 
-        function copySimulations() {
+        /**
+         * Deploy: 이 장비의 Simulation 전부를 고른 장비마다 만든다. 요청 하나 = 트랜잭션 하나다.
+         * 하나라도 걸리면(같은 이름, 대상 장비에서 쓸 수 없는 target 등) 어느 장비에도 만들지 않고 이유를 모두 보여 준다.
+         */
+        function deploySimulations() {
             let targets = deployTargetsTable ? deployTargetsTable.getSelectedRows().map(function (r) { return r.getData().id; }) : [];
             if (targets.length === 0) {
                 alert('Device not selected.');
                 return;
             }
-
-            let total = targets.length;
-            let $bar = $('#copyProgressBar');
-            let $text = $('#copyProgressText');
-            let setProgress = function (done, failed) {
-                let pct = Math.round(done / total * 100);
-                $bar.css('width', pct + '%').attr('aria-valuenow', pct).text(pct + '%');
-                $text.text(done + ' / ' + total + (failed > 0 ? ' (' + failed + ' failed)' : ''));
-            };
-
-            let i = 0;
-            let failures = [];
-
-            let copyNext = function () {
-                if (i >= total) {
-                    if (failures.length > 0) {
-                        CtsModal.hide('#copyProgressModal');
-                        alert('Completed with ' + failures.length + ' failure(s):\n\n' + failures.join('\n'));
-                    }
-                    location.href = '/simulations?device=' + device_id;
-                    return;
-                }
-                let targetId = targets[i];
+            let send = function () {
+                CtsModal.show('#deployProgressModal');
                 $.ajax({
-                    url: '/api/simulation/copySimulation/' + device_id,
-                    type: 'PUT',
+                    url: '/api/simulation/deploy',
+                    type: 'POST',
                     contentType: 'application/json',
-                    data: JSON.stringify([targetId]), // 디바이스 1개씩 보내 진행률 카운트
-                    error: function (request) {
-                        failures.push(targetId + ': ' + request.status + ' ' + request.responseText);
+                    data: JSON.stringify({ sourceDeviceId: Number(device_id), targetDeviceIds: targets }),
+                    success: function (r) {
+                        location.href = '/simulations?device=' + device_id;
                     },
-                    complete: function () {
-                        i++;
-                        setProgress(i, failures.length);
-                        copyNext();
+                    error: function (xhr) {
+                        CtsModal.hide('#deployProgressModal');
+                        alert(CtsBulk.failureText(xhr));
                     }
                 });
             };
-
-            let doCopy = function () {
-                setProgress(0, 0);
-                CtsModal.show('#copyProgressModal');
-                copyNext();
-            };
-
-            // 복사 모달을 닫고, 닫힘 완료 후 진행 모달(입력 차단)을 띄운 뒤 복사 시작
-            CtsModal.onHidden('#simulationCopyModal', doCopy);
-            CtsModal.hide('#simulationCopyModal');
+            // 대상 고르기 창을 닫고, 닫힘이 끝난 뒤 진행 창(입력 차단)을 띄운다
+            CtsModal.onHidden('#deployModal', send);
+            CtsModal.hide('#deployModal');
         }
 
         function generateTemplate() {
@@ -948,12 +923,12 @@
 
 
             <!-- Deploy simulations modal -->
-            <div class="modal fade" id="simulationCopyModal" tabindex="-1"
-                aria-labelledby="simulationCopyModalLabel" aria-hidden="true">
+            <div class="modal fade" id="deployModal" tabindex="-1"
+                aria-labelledby="deployModalLabel" aria-hidden="true">
                 <div class="modal-dialog modal-lg">
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h5 class="modal-title" id="simulationCopyModalLabel">Deploy simulations to devices</h5>
+                            <h5 class="modal-title" id="deployModalLabel">Deploy simulations to devices</h5>
                         </div>
                         <div class="modal-body">
                             <div class="table-panel d-flex flex-column">
@@ -968,34 +943,31 @@
                                 data-bs-dismiss="modal">
                                 Cancel
                             </button>
-                            <button class="btn btn-primary" type="button" onclick="copySimulations()">Deploy</button>
+                            <button class="btn btn-primary" type="button" onclick="deploySimulations()">Deploy</button>
                         </div>
                     </div>
                 </div>
             </div>
             <!-- Deploy modal end -->
 
-            <!-- copy progress modal -->
-            <div class="modal fade" id="copyProgressModal" data-backdrop="static" data-keyboard="false"
-                tabindex="-1" aria-labelledby="copyProgressModalLabel" aria-hidden="true">
+            <!-- deploy progress modal (요청 하나라 진행률 대신 진행 중 표시) -->
+            <div class="modal fade" id="deployProgressModal" data-bs-backdrop="static" data-bs-keyboard="false"
+                tabindex="-1" aria-labelledby="deployProgressModalLabel" aria-hidden="true">
                 <div class="modal-dialog modal-dialog-centered">
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h5 class="modal-title" id="copyProgressModalLabel">Copying simulations…</h5>
+                            <h5 class="modal-title" id="deployProgressModalLabel">Deploying simulations…</h5>
                         </div>
                         <div class="modal-body">
-                            <div class="progress" style="height: 22px;">
-                                <div id="copyProgressBar" class="progress-bar progress-bar-striped progress-bar-animated"
-                                    role="progressbar" style="width: 0%;" aria-valuenow="0" aria-valuemin="0"
-                                    aria-valuemax="100">0%</div>
+                            <div class="progress progress-sm">
+                                <div class="progress-bar progress-bar-indeterminate"></div>
                             </div>
-                            <div id="copyProgressText" class="text-muted small mt-2">0 / 0</div>
-                            <div class="text-muted small mt-1">Please wait, do not close this window.</div>
+                            <div class="text-muted small mt-2">Please wait, do not close this window.</div>
                         </div>
                     </div>
                 </div>
             </div>
-            <!-- copy progress modal end -->
+            <!-- deploy progress modal end -->
 
             <!-- simulation value edit modal (row double click) -->
             <div class="modal fade" id="valModal" tabindex="-1"
@@ -1077,6 +1049,7 @@
 <th:block th:replace="~{fragments/tabler :: tree-scripts}"></th:block>
 <script src="/plugins/tabulator/js/tabulator.min.js"></script>
 <script src="/js/cts-table.js"></script>
+<script src="/js/cts-bulk.js"></script>
 <script src="/js/xlsx.full.min.js"></script>
 <script src="/js/cts-batch-rows.js"></script>
 <script src="/plugins/jsoneditor/js/jsoneditor.min.js"></script>

@@ -115,7 +115,7 @@
             bindDeployTargetsToolbar();
             bindOccupancyTabs();
             setOccupancyMode('actual');
-            $('#simulationCopyModal').on('shown.bs.modal', initDeployTargetsTable);
+            $('#deployModal').on('shown.bs.modal', initDeployTargetsTable);
 
             // 표는 CtsTable 이 제 크기를 지켜보며 맞춘다. 여기서는 차트만 다시 그린다
             let resizeTimer;
@@ -283,8 +283,8 @@
                     deleteSelectedErrors();
                 } else if (action === 'toggle') {
                     toggleSelectedErrors();
-                } else if (action === 'copy') {
-                    openCopyErrorsModal();
+                } else if (action === 'deploy') {
+                    openDeployModal();
                 }
             });
         }
@@ -301,7 +301,7 @@
             el.innerHTML =
                 '<button type="button" class="btn btn-sm btn-outline-secondary" data-action="add"><i class="fas fa-plus"></i> <span class="btn-text">Add</span></button>' +
                 '<button type="button" class="btn btn-sm btn-outline-secondary" data-action="batchAdd"><i class="fas fa-file-excel"></i> <span class="btn-text">Batch Add</span></button>' +
-                '<button type="button" class="btn btn-sm btn-outline-secondary" data-action="copy"><i class="fas fa-upload"></i> <span class="btn-text">Deploy to...</span></button>';
+                '<button type="button" class="btn btn-sm btn-outline-secondary" data-action="deploy"><i class="fas fa-upload"></i> <span class="btn-text">Deploy to...</span></button>';
             footerContents.insertBefore(el, footerContents.firstChild);
         }
 
@@ -355,7 +355,7 @@
             next();
         }
 
-        function openCopyErrorsModal() {
+        function openDeployModal() {
             if (!currentDevice) { alert('Select a device first.'); return; }
             deployCandidates = devices
                 .filter(function (d) {
@@ -365,7 +365,7 @@
                     return { id: d.id, name: d.name, group: (d.group && d.group.name) ? d.group.name : '' };
                 });
             // tabler.min.js 는 window.bootstrap 을 내보내지 않는다. 다른 화면처럼 CtsModal 로 연다(js/cts-modal.js)
-            CtsModal.show('#simulationCopyModal');
+            CtsModal.show('#deployModal');
         }
 
         function initDeployTargetsTable() {
@@ -910,26 +910,27 @@
         }
 
         /** 다른 장비로 복사. 고른 에러가 있으면 그것만, 없으면 이 장비의 에러 전부 */
-        function copySimulations() {
+        /**
+         * Deploy: 고른 에러(없으면 이 장비의 에러 전부)를 고른 장비마다 만든다. 요청 하나 = 트랜잭션 하나다.
+         * 하나라도 걸리면(값 에러가 가리킬 Simulation 이 대상 장비에 없음 등) 어느 장비에도 만들지 않고 이유를 모두 보여 준다.
+         */
+        function deployErrors() {
             let targets = deployTargetsTable ? deployTargetsTable.getSelectedRows().map(function (r) { return r.getData().id; }) : [];
             if (targets.length === 0) { alert('Device not selected.'); return; }
             let picked = errorsTable ? errorsTable.getSelectedRows().map(function (r) { return r.getData().id; }) : [];
             let errorIds = picked.length ? picked : (currentErrors || []).map(function (e) { return e.id; });
             if (errorIds.length === 0) { alert('This device has no errors to deploy.'); return; }
             $.ajax({
-                url: '/api/errors/copy',
+                url: '/api/errors/deploy',
                 type: 'POST',
                 contentType: 'application/json',
                 data: JSON.stringify({ errorIds: errorIds, targetDeviceIds: targets }),
                 success: function (r) {
-                    let msg = r.created.length + ' error(s) deployed.';
-                    if (r.failures.length) msg += '\n\nNot deployed:\n' + r.failures.join('\n');
-                    alert(msg);
+                    alert(r.created.length + ' error(s) deployed.');
                     location.href = '/errors?device=' + device_id;
                 },
-                error: function (request) {
-                    let m = request.responseJSON && request.responseJSON.error;
-                    alert(m || (request.status + ' ' + request.responseText));
+                error: function (xhr) {
+                    alert(CtsBulk.failureText(xhr));
                 }
             });
         }
@@ -1008,13 +1009,13 @@
     </div>
     <!-- /.page-wrapper -->
 
-    <!-- Deploy simulations modal -->
-    <div class="modal fade" id="simulationCopyModal" tabindex="-1"
-         aria-labelledby="simulationCopyModalLabel" aria-hidden="true">
+    <!-- Deploy errors modal -->
+    <div class="modal fade" id="deployModal" tabindex="-1"
+         aria-labelledby="deployModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-centered">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h5 class="modal-title" id="simulationCopyModalLabel">Deploy errors to devices</h5>
+                        <h5 class="modal-title" id="deployModalLabel">Deploy errors to devices</h5>
                     </div>
                     <div class="modal-body">
                         <div class="table-panel d-flex flex-column">
@@ -1026,7 +1027,7 @@
                     </div>
                     <div class="modal-footer">
                         <button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancel</button>
-                        <button class="btn btn-primary" type="button" onclick="copySimulations()">Deploy</button>
+                        <button class="btn btn-primary" type="button" onclick="deployErrors()">Deploy</button>
                     </div>
                 </div>
             </div>
@@ -1038,6 +1039,7 @@
 <th:block th:replace="~{fragments/tabler :: scripts}"></th:block>
 <script src="/plugins/tabulator/js/tabulator.min.js"></script>
 <script src="/js/cts-table.js"></script>
+<script src="/js/cts-bulk.js"></script>
 <th:block th:replace="~{fragments/tabler :: tree-scripts}"></th:block>
 <script src="/js/xlsx.full.min.js"></script>
 </body>

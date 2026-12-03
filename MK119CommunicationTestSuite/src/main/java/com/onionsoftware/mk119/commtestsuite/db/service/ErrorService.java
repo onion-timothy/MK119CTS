@@ -160,47 +160,51 @@ public class ErrorService {
     }
 
     /**
-     * 에러를 다른 장비로 복사한다. 값 에러는 대상 장비에서 같은 이름의 시뮬레이션을 찾는다.
-     * 복사본도 대상 장비 기준으로 검사한다. 만든 수와 실패 목록을 돌려준다.
+     * 에러를 다른 장비로 deploy 한다. 값 에러는 대상 장비에서 같은 이름의 시뮬레이션을 찾는다.
+     * 복사본을 대상 장비 기준으로 모두 먼저 검사하고, 하나라도 걸리면 아무것도 넣지 않는다(BatchRefusedException).
+     * 같은 트랜잭션에서 방금 넣은 시뮬레이션도 찾는다(장비 Deploy to new 가 시뮬레이션 다음에 부른다). docs/BULK_ATOMICITY_PLAN.md §3
      */
     @Transactional
-    public Map<String, Object> copy(List<Integer> errorIds, List<Integer> targetDeviceIds) {
-        List<Map<String, Object>> created = new ArrayList<>();
-        List<String> failures = new ArrayList<>();
+    public Map<String, Object> deploy(List<Integer> errorIds, List<Integer> targetDeviceIds) {
+        List<String> problems = new ArrayList<>();
         List<DeviceError> sources = new ArrayList<>();
         for (Integer id : errorIds) {
             Optional<DeviceError> e = errorRepository.findById(id);
             if (e.isPresent()) sources.add(e.get());
-            else failures.add("Error " + id + " does not exist.");
+            else problems.add("Error " + id + " does not exist.");
         }
+        List<Device> targets = new ArrayList<>();
         for (Integer targetId : targetDeviceIds) {
             Optional<Device> target = deviceRepository.findById(targetId);
-            if (!target.isPresent()) {
-                failures.add("Device " + targetId + " does not exist.");
-                continue;
-            }
+            if (target.isPresent()) targets.add(target.get());
+            else problems.add("Device " + targetId + " does not exist.");
+        }
+        for (Device target : targets) {
+            ErrorValidator.Context ctx = contextOf(target, null);
             for (DeviceError src : sources) {
-                ErrorForm form = formOf(src);
-                String problem = ErrorValidator.validate(form, contextOf(target.get(), null));
-                if (problem != null) {
-                    failures.add(target.get().getName() + " ← " + src.getMode() + " error " + src.getId() + ": " + problem);
-                    continue;
-                }
+                String problem = ErrorValidator.validate(formOf(src), ctx);
+                if (problem != null) problems.add(target.getName() + " ← " + src.getMode() + " error " + src.getId() + ": " + problem);
+            }
+        }
+        BatchRefusedException.throwIfAny(problems);
+
+        List<Map<String, Object>> created = new ArrayList<>();
+        for (Device target : targets) {
+            for (DeviceError src : sources) {
                 DeviceError e = DeviceError.newOf(src.getMode());
-                e.setDevice(target.get());
-                apply(e, form, target.get());
+                e.setDevice(target);
+                apply(e, formOf(src), target);
                 DeviceError saved = errorRepository.save(e);
                 afterChange(saved);
                 Map<String, Object> info = new LinkedHashMap<>();
                 info.put("id", saved.getId());
-                info.put("deviceId", targetId);
+                info.put("deviceId", target.getId());
                 info.put("mode", saved.getMode().name());
                 created.add(info);
             }
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("created", created);
-        out.put("failures", failures);
         return out;
     }
 

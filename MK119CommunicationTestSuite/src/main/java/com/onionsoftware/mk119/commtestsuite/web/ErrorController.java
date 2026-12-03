@@ -111,14 +111,17 @@ public class ErrorController {
         }
     }
 
-    /** 다른 장비로 복사 {@code {"errorIds": [...], "targetDeviceIds": [...]}} */
-    @PostMapping("/copy")
-    public ResponseEntity<?> copy(@RequestBody Map<String, Object> body) {
+    /**
+     * 다른 장비로 deploy {@code {"errorIds": [...], "targetDeviceIds": [...]}}.
+     * 하나라도 걸리면 아무것도 넣지 않고 400 {error, problems}(BatchRefusedAdvice). 스케줄은 커밋 뒤에 건다
+     */
+    @PostMapping("/deploy")
+    public ResponseEntity<?> deploy(@RequestBody Map<String, Object> body) {
         List<Integer> errorIds = ints(body.get("errorIds"));
         List<Integer> targets = ints(body.get("targetDeviceIds"));
-        if (errorIds.isEmpty()) return bad("Choose errors to copy.");
-        if (targets.isEmpty()) return bad("Choose devices to copy to.");
-        return ResponseEntity.ok(errorService.copy(errorIds, targets));
+        if (errorIds.isEmpty()) return bad("Choose errors to deploy.");
+        if (targets.isEmpty()) return bad("Choose devices to deploy to.");
+        return ResponseEntity.ok(allOrNothing.run(() -> errorService.deploy(errorIds, targets)));
     }
 
     /** 일괄 등록 검사 {@code {"deviceId", "errors": [행…]}}. 행마다 error 칸을 붙여 돌려준다 */

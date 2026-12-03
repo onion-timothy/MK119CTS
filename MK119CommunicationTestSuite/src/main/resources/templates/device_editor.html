@@ -72,9 +72,9 @@
     <script th:inline="javascript">
         /*<![CDATA[*/
         let device;              // 고치는 장비. 새로 만들 때는 undefined
-        let copyFrom;            // Devices 화면의 Copy 로 들어왔을 때 원본 장비. 설정을 채우고, 저장 뒤 시뮬레이션·에러를 복사한다
-        let copyCounts = null;   // 원본의 { simulations: 개수, errorIds: [...] }
-        let copyMembers = [];    // 원본 게이트웨이의 하위 장비 중 지금 있는 것. 처음 선택으로 채운다
+        let deployFrom;          // Devices 화면의 Deploy to new 로 들어왔을 때 원본 장비. 설정을 채우고, 저장할 때 시뮬레이션·에러도 deploy 한다
+        let deployCounts = null;   // 원본의 { simulations: 개수, errorIds: [...] }
+        let deployMembers = [];    // 원본 게이트웨이의 하위 장비 중 지금 있는 것. 처음 선택으로 채운다
         let registered = null;   // 등록된 장비 전부. 못 받아 오면 null 로 두고 겹침 검사를 건너뛴다
         const groupPaths = {};   // group id → 'ROOT / test1'
         let groupTree;           // 그룹 트리 (static/js/cts-tree.js)
@@ -286,7 +286,7 @@
         function renderMembers() {
             const el = document.getElementById('ua-members');
             if (el.tomselect) el.tomselect.destroy();
-            const chosen = previousMembers.concat(copyMembers).map(String);
+            const chosen = previousMembers.concat(deployMembers).map(String);
             el.innerHTML = '';
             (registered || []).filter(d => (!device || d.id !== device.id) && d.protocol !== 'OPC_UA' && d.protocol !== 'DB')
                 .sort((a, b) => String(a.name).localeCompare(String(b.name)))
@@ -330,7 +330,7 @@
             return ready.promise();
         }
 
-        // ── 복사(Devices 화면의 Copy) ─────────────────────────────
+        // ── Deploy to new(Devices 화면) ─────────────────────────────
         /** 원본 이름 + "-copy". 이미 있으면 "-copy-2" … (이름은 대소문자 없이 하나뿐이어야 한다) */
         function uniqueName(base) {
             const names = new Set((registered || []).map(d => String(d.name).toLowerCase()));
@@ -348,57 +348,40 @@
             return from;
         }
 
-        function loadCopyContent() {
-            if (!copyFrom) return;
-            $.when($.getJSON('/api/simulation/simulations/' + copyFrom.id), $.getJSON('/api/errors?device=' + copyFrom.id))
+        function loadDeployContent() {
+            if (!deployFrom) return;
+            $.when($.getJSON('/api/simulation/simulations/' + deployFrom.id), $.getJSON('/api/errors?device=' + deployFrom.id))
                 .done(function (sims, errs) {
-                    copyCounts = { simulations: (sims[0] || []).length, errorIds: (errs[0] || []).map(e => e.id) };
-                    updateCopyContent();
+                    deployCounts = { simulations: (sims[0] || []).length, errorIds: (errs[0] || []).map(e => e.id) };
+                    updateDeployContent();
                 });
-            if (copyFrom.protocol === 'OPC_UA') {
-                $.getJSON('/api/devices/' + copyFrom.id + '/members').done(function (rows) {
-                    copyMembers = rows.filter(r => r.exists).map(r => r.id);
+            if (deployFrom.protocol === 'OPC_UA') {
+                $.getJSON('/api/devices/' + deployFrom.id + '/members').done(function (rows) {
+                    deployMembers = rows.filter(r => r.exists).map(r => r.id);
                     renderMembers();
                 });
             }
         }
 
-        /** "Also copy N simulation(s) and M error(s)". 프로토콜을 바꾸면 target 형식이 달라 복사할 수 없다 */
-        function updateCopyContent() {
-            if (!copyFrom || !copyCounts) return;
-            const same = protocol() === copyFrom.protocol;
-            const n = copyCounts.simulations, m = copyCounts.errorIds.length;
-            $('#copy-content').removeClass('d-none');
-            $('#copy-content-check').prop('disabled', !same || n + m === 0);
-            $('#copy-content-label').text('Also copy ' + n + ' simulation(s) and ' + m + ' error(s) from ' + copyFrom.name);
-            $('#copy-content-hint').text(same ? '' : 'Simulations and errors can be copied only to a device of the same protocol.');
+        /** "Also deploy N simulation(s) and M error(s)". 프로토콜을 바꾸면 target 형식이 달라 deploy 할 수 없다 */
+        function updateDeployContent() {
+            if (!deployFrom || !deployCounts) return;
+            const same = protocol() === deployFrom.protocol;
+            const n = deployCounts.simulations, m = deployCounts.errorIds.length;
+            $('#deploy-content').removeClass('d-none');
+            $('#deploy-content-check').prop('disabled', !same || n + m === 0);
+            $('#deploy-content-label').text('Also deploy ' + n + ' simulation(s) and ' + m + ' error(s) from ' + deployFrom.name);
+            $('#deploy-content-hint').text(same ? '' : 'Simulations and errors can be deployed only to a device of the same protocol.');
         }
 
-        function copyContentWanted() {
-            const $c = $('#copy-content-check');
-            return !!(copyFrom && copyCounts && $c.is(':checked') && !$c.prop('disabled'));
+        function deployContentWanted() {
+            const $c = $('#deploy-content-check');
+            return !!(deployFrom && deployCounts && $c.is(':checked') && !$c.prop('disabled'));
         }
 
-        /** 저장 뒤. 복사를 골랐으면 시뮬레이션을 먼저(값 에러가 이름으로 시뮬레이션을 찾는다), 다음에 에러를 복사한다 */
+        /** 저장 뒤 목록으로 돌아간다. Deploy to new 의 시뮬레이션·에러는 저장 요청 하나에 함께 실린다(deployFrom) */
         function afterSave(saved, dev) {
-            const done = () => backTo(dev.group.id);
-            if (!copyContentWanted() || !saved || !saved.id) return done();
-            const failed = (what, xhr) => { alert('The device was saved, but copying ' + what + ' failed: ' + xhr.status + ' ' + xhr.responseText); done(); };
-            $.ajax({ url: '/api/simulation/copySimulation/' + copyFrom.id, type: 'PUT', contentType: 'application/json',
-                     data: JSON.stringify([saved.id]) })
-                .fail(xhr => failed('simulations', xhr))
-                .done(function () {
-                    if (!copyCounts.errorIds.length) return done();
-                    $.ajax({ url: '/api/errors/copy', type: 'POST', contentType: 'application/json',
-                             data: JSON.stringify({ errorIds: copyCounts.errorIds, targetDeviceIds: [saved.id] }) })
-                        .fail(xhr => failed('errors', xhr))
-                        .done(function (r) {
-                            if (r.failures && r.failures.length) {
-                                alert(r.created.length + ' error(s) copied.\n\nNot copied:\n' + r.failures.join('\n'));
-                            }
-                            done();
-                        });
-                });
+            backTo(dev.group.id);
         }
 
         function backTo(group) {
@@ -466,14 +449,17 @@
             }
 
             $.ajax({
-                url: device ? '/api/device/updateDevice' : '/api/device/addDevice',
+                // Deploy to new 에서 확인란을 켰으면 원본의 시뮬레이션·에러를 같은 요청으로 deploy 한다(한 트랜잭션)
+                url: device ? '/api/device/updateDevice'
+                    : '/api/device/addDevice' + (deployContentWanted() ? '?deployFrom=' + deployFrom.id : ''),
                 type: device ? 'POST' : 'PUT',
                 contentType: 'application/json',
                 data: JSON.stringify(dev),
                 success: function (saved) { afterSave(saved, dev); },
                 error: function (request) {
-                    // 400 은 서버 검사의 문구 그대로다(이름 중복·설정 칸·하위 장비)
-                    alert(request.status === 400 ? request.responseText : request.status + ' ' + request.responseText);
+                    // 400 은 서버 검사의 문구 그대로다(이름 중복·설정 칸·하위 장비). Deploy 가 거절되면 {error, problems} 이고 장비도 만들지 않는다
+                    if (request.responseJSON && request.responseJSON.problems) alert(CtsBulk.failureText(request));
+                    else alert(request.status === 400 ? request.responseText : request.status + ' ' + request.responseText);
                 }
             });
         }
@@ -483,8 +469,8 @@
         document.addEventListener('DOMContentLoaded', function () {
             device = [[${device}]];
             if (device == null) device = undefined;
-            copyFrom = [[${copyFrom}]];
-            if (copyFrom == null || device) copyFrom = undefined;
+            deployFrom = [[${deployFrom}]];
+            if (deployFrom == null || device) deployFrom = undefined;
             ({ PROTOCOLS, PROTOCOL_ORDER, SETTINGS } = CtsDeviceForm);
             CtsDeviceForm.mount();
             definition = CtsDefinitionCard.mount(document.getElementById('definition-card'));
@@ -494,7 +480,7 @@
 
             const queryGroup = parseInt(new URLSearchParams(location.search).get('group'), 10);
             startGroup = device ? device.group.id
-                : !isNaN(queryGroup) ? queryGroup : copyFrom ? copyFrom.group.id : 1;
+                : !isNaN(queryGroup) ? queryGroup : deployFrom ? deployFrom.group.id : 1;
 
             if (device) {
                 $('#pageTitle').text('Edit device');
@@ -517,20 +503,20 @@
                 $('#host').val(device.host);
                 $('#port').val(device.port);
                 applyEndpoint();
-            } else if (copyFrom) {
+            } else if (deployFrom) {
                 // 원본의 설정을 채운다. 이름·포트는 장비 목록을 받은 뒤 겹치지 않게 다시 고른다. 프로토콜은 바꿀 수 있다
-                $('#pageTitle').text('Copy device');
-                $('#pageSubtitle').text('from ' + copyFrom.name);
-                $('#name').val(copyFrom.name + '-copy');
-                $('#enabled').val(copyFrom.enabled);
-                $('#log').val(copyFrom.log);
-                $p.val(copyFrom.protocol);
-                fillSettings(copyFrom.protocol, copyFrom.communicationSettings);
-                definition.load().then(() => definition.set(copyFrom.protocol, copyFrom.communicationSettings));
+                $('#pageTitle').text('Deploy to new device');
+                $('#pageSubtitle').text('from ' + deployFrom.name);
+                $('#name').val(deployFrom.name + '-copy');
+                $('#enabled').val(deployFrom.enabled);
+                $('#log').val(deployFrom.log);
+                $p.val(deployFrom.protocol);
+                fillSettings(deployFrom.protocol, deployFrom.communicationSettings);
+                definition.load().then(() => definition.set(deployFrom.protocol, deployFrom.communicationSettings));
                 applyProtocol();
-                $('#transport').val(copyFrom.transport);
-                $('#host').val(copyFrom.host);
-                $('#port').val(copyFrom.port);
+                $('#transport').val(deployFrom.transport);
+                $('#host').val(deployFrom.host);
+                $('#port').val(deployFrom.port);
                 applyEndpoint();
             } else {
                 $('#pageTitle').text('Add device');
@@ -544,18 +530,18 @@
             // 겹침 검사용. 못 받아 와도 입력은 멀쩡해야 하고, 저장 때 서버가 이름 중복을 다시 막는다
             const devicesLoaded = $.getJSON('/api/device/devices').done(function (list) {
                 registered = list;
-                if (copyFrom) {
-                    $('#name').val(uniqueName(copyFrom.name));
-                    if (bindsEndpoint(copyFrom.protocol) && copyFrom.port != null) $('#port').val(nextFreePort(Number(copyFrom.port)));
+                if (deployFrom) {
+                    $('#name').val(uniqueName(deployFrom.name));
+                    if (bindsEndpoint(deployFrom.protocol) && deployFrom.port != null) $('#port').val(nextFreePort(Number(deployFrom.port)));
                 }
                 refreshChecks();
             });
-            loadCopyContent();
+            loadDeployContent();
             $.when(devicesLoaded, loadMembers()).always(renderMembers);
             loadCertificate();
 
             $p.on('change', applyProtocol);
-            $p.on('change', updateCopyContent);
+            $p.on('change', updateDeployContent);
             $('#transport').on('change', applyEndpoint);
             $('#name, #host, #port').on('input', refreshChecks);
         });
@@ -608,13 +594,13 @@
                                         </select>
                                     </div>
                                 </div>
-                                <!--/* Devices 화면의 Copy 로 들어왔을 때만 보인다 */-->
-                                <div class="mt-3 d-none" id="copy-content">
+                                <!--/* Devices 화면의 Deploy to new 로 들어왔을 때만 보인다 */-->
+                                <div class="mt-3 d-none" id="deploy-content">
                                     <label class="form-check mb-0">
-                                        <input class="form-check-input" type="checkbox" id="copy-content-check" checked>
-                                        <span class="form-check-label" id="copy-content-label">Also copy simulations and errors</span>
+                                        <input class="form-check-input" type="checkbox" id="deploy-content-check" checked>
+                                        <span class="form-check-label" id="deploy-content-label">Also deploy simulations and errors</span>
                                     </label>
-                                    <div class="form-hint" id="copy-content-hint"></div>
+                                    <div class="form-hint" id="deploy-content-hint"></div>
                                 </div>
                             </div>
                         </div>
@@ -716,5 +702,6 @@
 <script src="/js/TypedBuffer.js"></script>
 <script src="/js/cts-device-form.js"></script>
 <script src="/js/cts-definition-card.js"></script>
+<script src="/js/cts-bulk.js"></script>
 </body>
 </html>

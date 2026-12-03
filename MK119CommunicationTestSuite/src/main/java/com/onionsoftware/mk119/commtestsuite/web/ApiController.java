@@ -5,6 +5,8 @@ import com.onionsoftware.mk119.commtestsuite.db.service.DeviceService;
 import com.onionsoftware.mk119.commtestsuite.db.service.AllOrNothing;
 import com.onionsoftware.mk119.commtestsuite.db.service.BatchRefusedException;
 import com.onionsoftware.mk119.commtestsuite.db.service.DeviceSettingsValidator;
+import com.onionsoftware.mk119.commtestsuite.db.service.ErrorService;
+import com.onionsoftware.mk119.commtestsuite.db.bean.error.DeviceError;
 import com.onionsoftware.mk119.commtestsuite.db.service.GroupService;
 import com.onionsoftware.mk119.commtestsuite.db.service.SimulationService;
 import com.onionsoftware.mk119.commtestsuite.db.service.SimulationTargetValidator;
@@ -52,6 +54,7 @@ public class ApiController {
     private final ServerDataWriteService serverDataWriteService;
     private final SimulationTargetValidator simulationTargetValidator;
     private final AllOrNothing allOrNothing;
+    private final ErrorService errorService;
     private final Logger logger = LoggerFactory.getLogger("api");
 
     @RequestMapping(value = "/device/devices/{group_id}", method = RequestMethod.GET)
@@ -212,19 +215,42 @@ public class ApiController {
         return ResponseEntity.ok(group);
     }
 
+    /**
+     * 장비 하나를 만든다. deployFrom 을 주면(Devices 화면의 Deploy to new) 원본 장비의 Simulation 과 Error 전부를
+     * 새 장비에 함께 만든다 — 장비·Simulation·Error 를 한 트랜잭션으로 넣고, 하나라도 걸리면 장비도 만들지 않는다.
+     */
     @RequestMapping(value = "/device/addDevice", method = RequestMethod.PUT)
-    public ResponseEntity<?> renameGroup(@RequestBody Device device) {
+    public ResponseEntity<?> addDevice(@RequestBody Device device,
+                                       @RequestParam(value = "deployFrom", required = false) Integer deployFrom) {
         String error = nameError(device);
         if (error == null) error = endpointError(device);
         if (error == null) error = commSettingsError(device);
         if (error == null) error = memberError(device);
         if (error != null) return ResponseEntity.badRequest().body(error);
+        if (deployFrom != null) return ResponseEntity.ok(addDeviceDeployingFrom(device, deviceOf(deployFrom)));
         try {
             deviceService.insertDevice(device);
         } catch (DataIntegrityViolationException e) {
             return ResponseEntity.badRequest().body(duplicateNameMessage(device.getName()));
         }
         return ResponseEntity.ok(device);
+    }
+
+    /** Deploy to new: 장비 → 원본의 Simulation 전부 → Error 전부(값 에러가 이름으로 Simulation 을 찾으므로 이 순서) */
+    private Device addDeviceDeployingFrom(Device device, Device source) {
+        if (device.getProtocol() != source.getProtocol()) {
+            throw new BatchRefusedException("Simulations and errors can be deployed only to a device of the same protocol.");
+        }
+        List<Simulation> sims = simulationService.selectSimulationsByDeviceId(source.getId());
+        List<Integer> errorIds = errorService.selectErrorsByDeviceId(source.getId()).stream()
+                .map(DeviceError::getId).collect(Collectors.toList());
+        return allOrNothing.run(() -> {
+            deviceService.insertDevice(device);
+            BatchRefusedException.throwIfAny(deployProblems(source, sims, device));
+            deploySimulationsTo(sims, device);
+            if (!errorIds.isEmpty()) errorService.deploy(errorIds, Collections.singletonList(device.getId()));
+            return device;
+        });
     }
 
     /**
@@ -1091,17 +1117,83 @@ public class ApiController {
         return ret.get();
     }
 
-    @RequestMapping(value = "/simulation/copySimulation/{device_id}", method = RequestMethod.PUT)
-    public String copySimulations(@PathVariable Integer device_id, @RequestBody List<Integer> copyTo) {
-        for (Integer index : copyTo) {
-            Device device = deviceService.selectDevice(index);
-            simulationService.copySimulations(index, device_id);
-            List<Simulation> simulations = simulationService.selectSimulationsByDeviceId(index);
-            for (Simulation simulation : simulations) {
-                simulationService.startSimulation(device, simulation);
-            }
+    /**
+     * Simulation Deploy {@code {"sourceDeviceId", "targetDeviceIds": [...]}}: 원본 장비의 Simulation 전부를 대상 장비마다 만든다.
+     * 모두 먼저 검사하고(같은 프로토콜, 이름·태그 겹침, 대상 장비 기준 target·값), 하나라도 걸리면 아무것도 넣지 않는다.
+     * 한 트랜잭션으로 넣고 시작·색인은 커밋 뒤에 한다. docs/BULK_ATOMICITY_PLAN.md §3
+     */
+    @RequestMapping(value = "/simulation/deploy", method = RequestMethod.POST)
+    public Map<String, Object> deploySimulations(@RequestBody Map<String, Object> body) {
+        Object src = body.get("sourceDeviceId");
+        if (!(src instanceof Number)) throw new BatchRefusedException("Missing sourceDeviceId.");
+        List<Integer> targetIds = new ArrayList<>();
+        if (body.get("targetDeviceIds") instanceof List) {
+            for (Object o : (List<?>) body.get("targetDeviceIds")) if (o instanceof Number) targetIds.add(((Number) o).intValue());
         }
-        return "success";
+        if (targetIds.isEmpty()) throw new BatchRefusedException("Choose devices to deploy to.");
+        Device source = deviceOf(((Number) src).intValue());
+        List<Simulation> sims = simulationService.selectSimulationsByDeviceId(source.getId());
+        List<String> problems = new ArrayList<>();
+        List<Device> targets = new ArrayList<>();
+        for (Integer id : targetIds) {
+            Device d = deviceService.getDevice(id);
+            if (d == null) problems.add("Device " + id + " does not exist.");
+            else targets.add(d);
+        }
+        for (Device target : targets) problems.addAll(deployProblems(source, sims, target));
+        BatchRefusedException.throwIfAny(problems);
+        return allOrNothing.run(() -> {
+            List<Map<String, Object>> created = new ArrayList<>();
+            for (Device target : targets) created.addAll(deploySimulationsTo(sims, target));
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("created", created);
+            return out;
+        });
+    }
+
+    /** 원본의 Simulation 들을 target 장비에 만들 수 있는가. 문제마다 "대상 ← 이름: 문구" */
+    private List<String> deployProblems(Device source, List<Simulation> sims, Device target) {
+        List<String> out = new ArrayList<>();
+        if (target.getId() != null && target.getId().equals(source.getId())) {
+            out.add(target.getName() + ": A device cannot deploy to itself.");
+            return out;
+        }
+        if (target.getProtocol() != source.getProtocol()) {
+            out.add(target.getName() + ": Simulations can be deployed only to a device of the same protocol.");
+            return out;
+        }
+        for (Simulation sim : sims) {
+            Simulation copy = deployCopy(sim, target);
+            String error = simulationService.duplicateNameError(copy, target);
+            if (error == null) error = simulationTargetValidator.validate(target, copy);
+            if (error == null) error = simulationService.duplicateTagError(copy, target);
+            if (error != null) out.add(target.getName() + " ← " + sim.getName() + ": " + error);
+        }
+        return out;
+    }
+
+    private static Simulation deployCopy(Simulation sim, Device target) {
+        Simulation copy = sim.clone();
+        copy.setDevice(target);
+        return copy;
+    }
+
+    /** 검사를 마친 Simulation 들을 target 에 넣는다(AllOrNothing 안에서). 시작·색인은 커밋 뒤 */
+    private List<Map<String, Object>> deploySimulationsTo(List<Simulation> sims, Device target) {
+        List<Map<String, Object>> created = new ArrayList<>();
+        int rows = 0;
+        for (Simulation sim : sims) {
+            Simulation copy = deployCopy(sim, target);
+            simulationService.insertSimulation(copy, target);
+            Map<String, Object> info = new LinkedHashMap<>();
+            info.put("id", copy.getId());
+            info.put("name", copy.getName());
+            info.put("deviceId", target.getId());
+            created.add(info);
+            allOrNothing.checkpoint(++rows);
+        }
+        simulationService.reindexDevice(target.getId());
+        return created;
     }
 
     @RequestMapping(value = "/simulation/updateStaticSimulationValue/{simulation_id}/{value}", method = RequestMethod.POST)
