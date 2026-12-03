@@ -314,7 +314,7 @@ public class ErrorService {
      * 바뀌기 전의 시간이 섞이면 Actual 비율이 새 구성을 보여 주지 못한다 — 오래 떠 있던 서버면 NORMAL 이 부푼다.
      */
     private void resetErrorStateStats(Integer deviceId) {
-        ioServerInstances.getServerInstance(deviceId).ifPresent(IOServer::resetErrorStateStats);
+        AfterCommit.run(() -> ioServerInstances.getServerInstance(deviceId).ifPresent(IOServer::resetErrorStateStats));
     }
 
     // ── 에러 시뮬레이션 스케줄링 ──
@@ -334,6 +334,11 @@ public class ErrorService {
      * 지터 슬롯을 계산해 넘긴다. 외부 호출은 {@link #startErrorSchedule(DeviceError)} 를 사용.
      */
     private void startErrorScheduleAt(DeviceError error, long initialDelayMs) {
+        // 일괄 작업 안이면 커밋 뒤에 건다(AfterCommit)
+        AfterCommit.run(() -> doStartErrorScheduleAt(error, initialDelayMs));
+    }
+
+    private void doStartErrorScheduleAt(DeviceError error, long initialDelayMs) {
         if (!error.isErrorEnabled())
             return;
         if (error.getInterval() <= 0)
@@ -356,6 +361,10 @@ public class ErrorService {
      * 에러 스케줄을 중지한다. 그 에러가 장비 서버에 걸려 있으면 함께 푼다.
      */
     public void stopErrorSchedule(Integer errorId) {
+        AfterCommit.run(() -> doStopErrorSchedule(errorId));
+    }
+
+    private void doStopErrorSchedule(Integer errorId) {
         ScheduledFuture<?> future = errorSchedules.remove(errorId);
         if (future != null) {
             future.cancel(true);

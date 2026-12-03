@@ -127,7 +127,7 @@ public class DeviceService {
         // 없는 장비면 아무것도 건드리지 않는다(아래 OPC UA 표시는 트랜잭션 밖의 메모리라 되돌려지지 않는다)
         if (!deviceRepository.existsById(id)) throw new EntityNotFoundException();
         // 게이트웨이의 이 장비 노드는 남겨 Bad_ConfigurationError 를 내게 한다(§8.2). 시뮬레이션을 지우기 전에 표시한다
-        opcUaRuntime.onDeviceDeleted(id);
+        AfterCommit.run(() -> opcUaRuntime.onDeviceDeleted(id));
         // 게이트웨이 자신이면 그 하위 장비 행을 지운다. 하위 장비로서의 행은 남긴다(외래키 없음)
         gatewayMemberRepository.deleteByGatewayId(id);
         stopDevice(id);
@@ -136,7 +136,7 @@ public class DeviceService {
         // Action 이 하나도 안 남은 Plan 은 사라지므로 그 스케줄을 내린다. Action 만 줄어든 Plan 은
         // 그대로 둬도 된다 — 스케줄은 시각만 쥐고 있고, 실행기가 돌 때 Plan 을 다시 읽는다
         TestPlanService.PlanCleanup cleanup = testPlanService.removeDeviceFromPlans(id);
-        cleanup.deleted.forEach(testPlanScheduler::unregister);
+        AfterCommit.run(() -> cleanup.deleted.forEach(testPlanScheduler::unregister));
         deviceRepository.deleteById(id);
         return cleanup.deletedNames;
     }
@@ -147,7 +147,7 @@ public class DeviceService {
         saveGatewayMembers(updated, device.getMemberIds());
         startDevice(updated);
         // 이 장비를 품은 게이트웨이의 하위 폴더(이름이 바뀌었을 수 있다)
-        opcUaRuntime.onDeviceChanged(updated.getId());
+        AfterCommit.run(() -> opcUaRuntime.onDeviceChanged(updated.getId()));
     }
 
     public void restartDevice(Device device) {
@@ -168,7 +168,12 @@ public class DeviceService {
         startDevice(updated);
     }
 
+    /** 장비를 띄운다. 일괄 작업 안이면 커밋 뒤에 띄운다(AfterCommit) — 시뮬레이션·에러 목록도 그때 커밋된 것을 읽는다 */
     public void startDevice(Device device) {
+        AfterCommit.run(() -> doStartDevice(device));
+    }
+
+    private void doStartDevice(Device device) {
         if (device.isDeviceEnabled()) {
             if (Protocol.NETTY_PROTOCOLS.contains(device.getProtocol())) {
                 ioServerInstances.addServerInstance(device);
@@ -189,16 +194,23 @@ public class DeviceService {
         }
     }
 
+    /**
+     * 장비를 멈춘다. 무엇을 멈출지(시뮬레이션·에러 목록, 프로토콜)는 지금 읽고, 멈추는 동작은 일괄 작업 안이면
+     * 커밋 뒤에 한다 — 장비를 지우는 일괄 작업이면 커밋 뒤에는 그 행들을 다시 읽을 수 없다.
+     */
     public void stopDevice(Integer id) {
         Device dev = this.selectDevice(id);
         simulationService.stopDeviceSimulations(id);
         errorService.stopAllErrorSchedules(id);
-        if (Protocol.NETTY_PROTOCOLS.contains(dev.getProtocol())) {
-            ioServerInstances.stopServerInstance(id);
-        } else if (dev.getProtocol() == Protocol.BACNET) {
-            bacnetService.removeDevice(id);
-        } else if (dev.getProtocol() == Protocol.DB) {
-            dbDeviceService.removeDevice(dev.getId());
-        }
+        Protocol protocol = dev.getProtocol();
+        AfterCommit.run(() -> {
+            if (Protocol.NETTY_PROTOCOLS.contains(protocol)) {
+                ioServerInstances.stopServerInstance(id);
+            } else if (protocol == Protocol.BACNET) {
+                bacnetService.removeDevice(id);
+            } else if (protocol == Protocol.DB) {
+                dbDeviceService.removeDevice(id);
+            }
+        });
     }
 }

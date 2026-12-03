@@ -79,6 +79,11 @@ public class SimulationService {
      * 없으면 새 그룹을 생성하여 스케줄에 등록한다.
      */
     public void startSimulation(Device device, Simulation simulation) {
+        // 일괄 작업 안이면 커밋 뒤에 시작한다(AfterCommit)
+        AfterCommit.run(() -> doStartSimulation(device, simulation));
+    }
+
+    private void doStartSimulation(Device device, Simulation simulation) {
         if (simulation.getEnabled() != Simulation.ENABLED)
             return;
 
@@ -120,6 +125,10 @@ public class SimulationService {
      * 그룹이 비면 스케줄을 취소하고 그룹을 제거한다.
      */
     public void stopSimulation(Simulation simulation) {
+        AfterCommit.run(() -> doStopSimulation(simulation));
+    }
+
+    private void doStopSimulation(Simulation simulation) {
         synchronized (groupedJobs) {
             String targetKey = null;
             for (Map.Entry<String, GroupedSimulationJob> entry : groupedJobs.entrySet()) {
@@ -222,6 +231,11 @@ public class SimulationService {
      */
     public void reindexDevice(Integer deviceId) {
         if (deviceId == null) return;
+        // 커밋된 목록으로 다시 만들어야 하므로 일괄 작업 안이면 커밋 뒤에 한다
+        AfterCommit.run(() -> doReindexDevice(deviceId));
+    }
+
+    private void doReindexDevice(Integer deviceId) {
         ioServerInstances.getServerInstance(deviceId).ifPresent(server -> {
             ServerData serverData = server.getServerData();
             if (serverData != null) {
@@ -255,7 +269,7 @@ public class SimulationService {
         simulationRepository.deleteById(id);
         stopSimulation(simulation);
         // 진행 상태는 stop 만으로는 지워지지 않는다 (update 시 리셋되면 안 되므로 의도적으로 분리됨)
-        GroupedSimulationJob.resetProgress(id);
+        AfterCommit.run(() -> GroupedSimulationJob.resetProgress(id));
         reindexDevice(simulation.getDevice() == null ? null : simulation.getDevice().getId());
     }
 

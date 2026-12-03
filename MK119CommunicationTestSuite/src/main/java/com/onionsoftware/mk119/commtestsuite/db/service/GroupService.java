@@ -63,7 +63,7 @@ public class GroupService {
         // 장비 목록은 지연 로딩이라 트랜잭션 밖에서 만지면 실패한다. 그룹 id 로 따로 찾는다. 알리지 못해도 삭제는 막지 않는다
         if (opcUaRuntime != null && deviceRepository != null) {
             try {
-                deviceRepository.findDevicesByGroupId(id).forEach(d -> opcUaRuntime.onDeviceDeleted(d.getId()));
+                deviceRepository.findDevicesByGroupId(id).forEach(d -> AfterCommit.run(() -> opcUaRuntime.onDeviceDeleted(d.getId())));
             } catch (RuntimeException e) {
                 org.slf4j.LoggerFactory.getLogger("agent").warn("Could not tell OPC UA gateways about devices of group {}.", id, e);
             }
