@@ -10,6 +10,8 @@ import com.onionsoftware.mk119.commtestsuite.db.migration.BootMigrations;
 import com.onionsoftware.mk119.commtestsuite.db.migration.StartupReport;
 import com.onionsoftware.mk119.commtestsuite.db.repository.*;
 import com.onionsoftware.mk119.commtestsuite.db.schema.SchemaInspector;
+import com.onionsoftware.mk119.commtestsuite.db.service.AllOrNothing;
+import com.onionsoftware.mk119.commtestsuite.db.service.BatchRefusedException;
 import com.onionsoftware.mk119.commtestsuite.enums.Protocol;
 import com.onionsoftware.mk119.commtestsuite.enums.Transport;
 import org.junit.jupiter.api.Tag;
@@ -278,6 +280,10 @@ class DbPortabilityIT {
             // 12. 3.0 까지의 error_simulation.value(NULL 허용) → NOT NULL
             section("12. error_simulation.value NOT NULL", "열을 NULL 허용으로 되돌리고 값 없는 SIMULATION 에러를 넣은 뒤 기동 단계를 다시 돌린다");
             simulationValueRequired(ctx);
+
+            // 13. 일괄 작업: 검사를 통과했지만 DB 가 거절하면 앞에서 넣은 것까지 되돌린다
+            section("13. 일괄 작업 all-or-nothing", "AllOrNothing 안에서 장비 하나를 넣은 뒤 300자 이름의 장비를 넣는다(devices.name 은 255자)");
+            batchRollback(ctx);
         } finally {
             if (ctx != null) ctx.close();
             if (!Boolean.getBoolean("cts.it.keep")) dropDb(admin, name);
@@ -402,6 +408,42 @@ class DbPortabilityIT {
         check(!fails(() -> app.update("INSERT INTO groups (name, parent_id) VALUES (?, 2)", base)),
                 when + " 부모가 다르면(2) 같은 이름이 들어간다", "들어감", "");
         app.update("DELETE FROM groups WHERE name = ?", base);
+    }
+
+    /** docs/BULK_ATOMICITY_PLAN.md §3. 두 DB 모두 넘치는 문자열을 잘라 넣지 않고 거절해야 롤백이 시험된다 */
+    private void batchRollback(ConfigurableApplicationContext ctx) {
+        AllOrNothing aon = ctx.getBean(AllOrNothing.class);
+        DeviceRepository repo = ctx.getBean(DeviceRepository.class);
+        JdbcTemplate app = ctx.getBean(JdbcTemplate.class);
+        int before = app.queryForObject("SELECT COUNT(*) FROM devices", Integer.class);
+        String refused = null;
+        try {
+            aon.run(() -> {
+                repo.save(itDevice("IT-batch-ok"));
+                repo.save(itDevice("IT-" + String.join("", Collections.nCopies(300, "x"))));
+            });
+        } catch (BatchRefusedException e) {
+            refused = e.getProblems().get(0);
+        }
+        int after = app.queryForObject("SELECT COUNT(*) FROM devices", Integer.class);
+        check(refused != null && refused.startsWith("The database refused the change: ") && !refused.contains("\n"),
+                "DB 가 거절하면 BatchRefusedException 으로 알린다(드라이버 문구 첫 줄)", "The database refused the change: …", refused);
+        check(after == before, "앞에서 넣은 장비(IT-batch-ok)까지 되돌린다", before + "행", after + "행");
+    }
+
+    private static Device itDevice(String name) {
+        Device d = new Device();
+        d.setName(name);
+        d.setProtocol(Protocol.MODBUS);
+        d.setTransport(Transport.TCP);
+        d.setHost("0.0.0.0");
+        d.setPort(15990);
+        d.setEnabled(0);
+        d.setLog(0);
+        Group g = new Group();
+        g.setId(1);
+        d.setGroup(g);
+        return d;
     }
 
     private void unicodeRoundTrip(ConfigurableApplicationContext ctx, JdbcTemplate app) {
