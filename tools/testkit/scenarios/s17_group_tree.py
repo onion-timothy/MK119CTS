@@ -29,6 +29,8 @@ def _find(nodes, text):
 def run(ctx):
     name = cts.PREFIX + 's17grp'
     renamed = cts.PREFIX + 's17grp_renamed'
+    other = cts.PREFIX + 's17grp_other'
+    sibling_ids = []
     gid = None
     dev_id = None
     try:
@@ -80,7 +82,31 @@ def run(ctx):
         ctx.given('같은 그룹의 이름을 null·공백으로 바꿔 본다(이름 바꾸기 창을 취소하거나 비워 둔 경우)')
         ctx.check(st == 400 and st2 == 400 and _find(_tree(), renamed) is not None,
                   '400 "Group name cannot be empty." 로 거절하고 이름은 그대로다', (st, body, st2))
+
+        # 같은 부모 아래 이름은 하나뿐이다(UNIQUE 제약 uk_groups_parent_name). 대소문자만 달라도 겹친다
+        ctx.given('ROOT 아래에 같은 이름 %s, 대소문자만 다른 이름 %s 로 그룹을 더 만들어 본다' % (renamed, renamed.upper()))
+        st, body = cts.api('/group/addGroup', 'PUT', {'name': renamed, 'parentId': 1})
+        st2, body2 = cts.api('/group/addGroup', 'PUT', {'name': renamed.upper(), 'parentId': 1})
+        ctx.check(st == 400 and st2 == 400
+                  and body == 'Group name "%s" is already used in this group.' % renamed,
+                  '둘 다 400 "Group name "…" is already used in this group." 으로 거절한다', (st, body, st2, body2))
+
+        ctx.given('부모가 다르면(그 그룹 아래) 같은 이름의 하위 그룹을 만들 수 있다')
+        st, child = cts.api('/group/addGroup', 'PUT', {'name': renamed, 'parentId': gid})
+        ctx.check(st == 200 and isinstance(child, dict) and child.get('id'), '200 으로 만들어진다', (st, child))
+        if isinstance(child, dict) and child.get('id'):
+            sibling_ids.append(child['id'])
+
+        ctx.given('ROOT 아래 다른 그룹 %s 를 만들고, 그 이름을 %s 로 바꿔 본다' % (other, renamed.lower()))
+        made = cts.ok('/group/addGroup', 'PUT', {'name': other, 'parentId': 1})
+        sibling_ids.append(made['id'])
+        st, body = cts.api('/group/renameGroup', 'POST', {'id': made['id'], 'name': renamed.lower()})
+        node = _find(_tree(), other)
+        ctx.check(st == 400 and node is not None,
+                  '400 으로 거절하고 그 그룹의 이름은 그대로다', (st, body, node and node.get('text')))
     finally:
+        for sid in reversed(sibling_ids):
+            cts.api('/group/deleteGroup/%d' % sid, 'DELETE')
         if dev_id:
             cts.delete_device_tree(dev_id)
         if gid:

@@ -189,7 +189,7 @@ class DbPortabilityIT {
 
             JdbcTemplate app = ctx.getBean(JdbcTemplate.class);
             // 4. UNIQUE 제약
-            section("4. UNIQUE 제약", "같은 이름을 JDBC 로 넣어 본다");
+            section("4. UNIQUE 제약", "같은 이름을 JDBC 로 넣어 본다(장비, 시뮬레이션, 게이트웨이 하위 장비, 같은 부모 아래 그룹)");
             check(fails(() -> app.update("INSERT INTO devices (name, protocol, transport, enabled) VALUES ('MB-1', 2, 1, 0)")),
                     "장비 이름 중복(MB-1)은 거절된다", "거절", "");
             check(fails(() -> app.update("INSERT INTO simulations (enabled, name, stop_on_control, device_id) VALUES (0, 's100', 0, 10)")),
@@ -202,6 +202,7 @@ class DbPortabilityIT {
                     "없는 장비 id 도 들어간다(외래키 없음) — 지운 하위 장비를 장애 시뮬레이션으로 남긴다", "들어감", "");
             check(!fails(() -> app.queryForList("SELECT read_only FROM simulations")),
                     "simulations.read_only 열이 있다(OPC UA 노드의 읽기 전용)", "있음", "");
+            groupNames(app, "옛 groups 테이블(제약 없음)에 기동만으로");
 
             // 5. 유니코드
             section("5. 유니코드 저장", "JPA 로 저장하고 JDBC·JPA 로 다시 읽는다: \"" + UNICODE + "\"");
@@ -254,6 +255,8 @@ class DbPortabilityIT {
             List<String> changed = r.getSteps().stream().filter(x -> x.getChanged() != 0 || x.getStatus() != StartupReport.Status.OK)
                     .map(x -> x.getName() + " " + x.getStatus() + " " + x.getChanged()).collect(Collectors.toList());
             check(changed.isEmpty(), "모든 단계가 OK 이고 바꾼 것이 0건이다", "[]", changed);
+            // Hibernate 는 기동마다 유일 제약을 지웠다 다시 건다(DROP_RECREATE_QUIETLY). 두 번째 기동 뒤에도 살아 있어야 한다
+            groupNames(ctx.getBean(JdbcTemplate.class), "두 번째 기동 뒤에도");
 
             // 10. 스키마 누락 감지
             section("10. 스키마 누락 감지", "protocol_definitions.description 열을 지우고 확인을 다시 돌린다");
@@ -383,6 +386,22 @@ class DbPortabilityIT {
         StartupReport.Step st = step(again, "Error simulation values");
         check(st.getStatus() == StartupReport.Status.OK && st.getChanged() == 0, "다시 돌리면 바꿀 것이 없다", "OK 0",
                 st.getStatus() + " " + st.getChanged());
+    }
+
+    /**
+     * 같은 부모 아래 그룹 이름은 하나뿐이다(Group 의 uk_groups_parent_name). 마이그레이션 없이 ddl-auto=update 가 기존 테이블에도 건다.
+     * 대소문자만 다른 이름도 두 DB 콜레이션(CI)이 같다고 본다. 부모가 다르면 같은 이름이어도 된다.
+     */
+    private void groupNames(JdbcTemplate app, String when) {
+        String base = "Line" + (System.nanoTime() % 100000);
+        app.update("INSERT INTO groups (name, parent_id) VALUES (?, 1)", base);
+        check(fails(() -> app.update("INSERT INTO groups (name, parent_id) VALUES (?, 1)", base)),
+                when + " 같은 부모(1) 아래 같은 이름 " + base + " 은 거절된다", "거절", "");
+        check(fails(() -> app.update("INSERT INTO groups (name, parent_id) VALUES (?, 1)", base.toUpperCase(Locale.ROOT))),
+                when + " 대소문자만 다른 이름 " + base.toUpperCase(Locale.ROOT) + " 도 거절된다", "거절", "");
+        check(!fails(() -> app.update("INSERT INTO groups (name, parent_id) VALUES (?, 2)", base)),
+                when + " 부모가 다르면(2) 같은 이름이 들어간다", "들어감", "");
+        app.update("DELETE FROM groups WHERE name = ?", base);
     }
 
     private void unicodeRoundTrip(ConfigurableApplicationContext ctx, JdbcTemplate app) {

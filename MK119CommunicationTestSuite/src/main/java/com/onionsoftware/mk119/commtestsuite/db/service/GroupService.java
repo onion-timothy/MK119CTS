@@ -35,6 +35,25 @@ public class GroupService {
         return groupRepository.findGroupsByParentId(parent_id);
     }
 
+    /**
+     * 같은 부모 아래에 이미 이 이름(대소문자 무시)이 있는가. 이름을 바꿀 때는 저장된 행의 부모를 기준으로 하고 자신은 뺀다.
+     * 최종 판정은 DB 의 UNIQUE 제약(uk_groups_parent_name)이 한다. 이 검사는 흔한 실수에 제약 위반 ERROR 로그가 남지 않게 미리 거른다.
+     */
+    public boolean siblingNameTaken(Group group) {
+        if (group == null || group.getName() == null) return false;
+        Integer parentId = group.getParentId();
+        if (group.getId() != null) {
+            Group stored = groupRepository.findById(group.getId()).orElse(null);
+            if (stored != null) parentId = stored.getParentId();
+        }
+        if (parentId == null) return false;
+        for (Group g : groupRepository.findGroupsByParentId(parentId)) {
+            if (g.getId().equals(group.getId())) continue;
+            if (g.getName() != null && g.getName().trim().equalsIgnoreCase(group.getName().trim())) return true;
+        }
+        return false;
+    }
+
     public void insertGroup(Group group) {
         groupRepository.save(group);
     }

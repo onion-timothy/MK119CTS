@@ -293,10 +293,8 @@
                                 location.href = '/devices?group=' + group;
                             },
                             error: function (request) {
-                                if (request.responseText.includes('GROUPS_UNIQUE')) {
-                                    alert("Cannot create groups with the same name within a group.");
-                                } else
-                                    alert(request.status === 400 ? request.responseText : request.status + ' ' + request.responseText);
+                                // 400 은 서버 문구(빈 이름, 같은 그룹 안의 이름 겹침)를 그대로 보여 준다
+                                alert(request.status === 400 ? request.responseText : request.status + ' ' + request.responseText);
                             }
                         });
 
@@ -355,10 +353,8 @@
                                 location.href = '/devices?group=' + group;
                             },
                             error: function (request, status, error) {
-                                if (request.responseText.includes('GROUPS_UNIQUE')) {
-                                    alert("Cannot create groups with the same name within a group.");
-                                } else
-                                    alert(request.status === 400 ? request.responseText : request.status + ' ' + request.responseText);
+                                // 400 은 서버 문구(빈 이름, 같은 그룹 안의 이름 겹침)를 그대로 보여 준다
+                                alert(request.status === 400 ? request.responseText : request.status + ' ' + request.responseText);
                             }
                         });
 

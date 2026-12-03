@@ -153,14 +153,27 @@ public class ApiController {
     public ResponseEntity<?> addGroup(@RequestBody Group group) {
         String error = groupNameError(group);
         if (error != null) return ResponseEntity.badRequest().body(error);
-        groupService.insertGroup(group);
+        try {
+            groupService.insertGroup(group);
+        } catch (DataIntegrityViolationException e) {
+            return ResponseEntity.badRequest().body(duplicateGroupMessage(group.getName()));
+        }
         return ResponseEntity.ok(group);
     }
 
+    /**
+     * 같은 부모 아래 이름이 겹칠 때의 문구. 겹침은 DB 의 UNIQUE 제약(uk_groups_parent_name)이 판정한다 —
+     * 대소문자만 다른 이름도 두 DB 콜레이션이 같다고 본다.
+     */
+    private static String duplicateGroupMessage(String name) {
+        return "Group name \"" + name + "\" is already used in this group.";
+    }
+
     /** 그룹 이름은 비울 수 없다. 앞뒤 공백은 떼어 저장한다. 예전에는 이름 바꾸기 창을 취소하면 null 이 저장됐다 */
-    private static String groupNameError(Group group) {
+    private String groupNameError(Group group) {
         if (group == null || group.getName() == null || group.getName().trim().isEmpty()) return "Group name cannot be empty.";
         group.setName(group.getName().trim());
+        if (groupService.siblingNameTaken(group)) return duplicateGroupMessage(group.getName());
         return null;
     }
 
@@ -193,7 +206,11 @@ public class ApiController {
     public ResponseEntity<?> renameGroup(@RequestBody Group group) {
         String error = groupNameError(group);
         if (error != null) return ResponseEntity.badRequest().body(error);
-        groupService.renameGroup(group);
+        try {
+            groupService.renameGroup(group);
+        } catch (DataIntegrityViolationException e) {
+            return ResponseEntity.badRequest().body(duplicateGroupMessage(group.getName()));
+        }
         return ResponseEntity.ok(group);
     }
 
