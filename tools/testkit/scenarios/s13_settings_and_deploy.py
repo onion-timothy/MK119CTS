@@ -47,6 +47,18 @@ def run(ctx):
         ctx.check(closed is False, '닫힌 포트에 false 를 돌려준다. 참/거짓이 갈린다',
                   '포트 %d -> %s' % (cts.PORT_BASE + 99, closed))
 
+        # UDP 도 운영체제와 무관하게 판정한다(예전에는 netstat 출력을 읽어 Linux 에서는 늘 false 였다)
+        udp_port = cts.PORT_BASE + 98
+        ctx.given('UDP 포트 %d 를 시험 쪽에서 열어 두고 조회한 뒤, 닫고 다시 조회한다 (transport=UDP)' % udp_port)
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        u.bind(('0.0.0.0', udp_port))
+        try:
+            udp_open = cts.ok('/socketTest?host=0.0.0.0&transport=UDP&port=%d' % udp_port)
+        finally:
+            u.close()
+        udp_closed = cts.ok('/socketTest?host=0.0.0.0&transport=UDP&port=%d' % udp_port)
+        ctx.check(udp_open is True and udp_closed is False, '열려 있을 때 true, 닫은 뒤 false', (udp_open, udp_closed))
+
         # ── Clients List ───────────────────────────────────────────────
         ctx.given('첫 장비의 세션 목록을 먼저 읽고(GET /api/sessions/{id}), '
                   '포트 15945 에 TCP 로 접속한 뒤 3초 기다려 다시 읽는다')

@@ -24,7 +24,6 @@ import com.onionsoftware.mk119.commtestsuite.web.dto.SimulationListItem;
 import com.onionsoftware.mk119.commtestsuite.web.serverdata.ServerDataWriteService;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import lombok.RequiredArgsConstructor;
-import org.apache.commons.lang3.SystemUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -34,14 +33,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import javax.persistence.EntityNotFoundException;
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @RestController
@@ -1047,46 +1042,12 @@ public class ApiController {
         return enabled;
     }
 
+    /** 그 주소·포트가 지금 열려 있는가. 판정은 {@link SocketProbe}(운영체제와 무관) */
     @RequestMapping(value = "/socketTest", method = RequestMethod.GET)
     public Boolean socketTest(@RequestParam("host") String host,
                               @RequestParam("transport") String transport,
-                              @RequestParam("port") Integer port) throws IOException {
-
-        try {
-            if (SystemUtils.IS_OS_MAC) {
-                if (host.equals("0.0.0.0") || transport.equalsIgnoreCase("udp")) host = "\\*";
-                String regex = transport.toLowerCase() + ".+" + host + "\\." + port + ".+";
-                Process netstat = Runtime.getRuntime().exec(new String[]{
-                        "/bin/sh",
-                        "-c",
-                        transport.equals("TCP") ? "netstat -anv | grep LISTEN" : "netstat -anv | grep udp"});
-                BufferedReader inStream = new BufferedReader(new InputStreamReader(netstat.getInputStream()));
-                List<String> lines = inStream.lines().collect(Collectors.toList());
-                for (String line : lines) {
-                    if (Pattern.matches(regex, line)) {
-                        return true;
-                    }
-                }
-                return false;
-            } else if (SystemUtils.IS_OS_WINDOWS) {
-                // TODO IF RUN ON WINDOWS
-                String regex = ".+" + transport + ".+" + host + ":" + port + (transport.equals("TCP") ? ".+LISTENING" : "") + ".+";
-                logger.info(regex);
-                String[] cmd = {"cmd.exe", "/c", "netstat -nao | findstr " + port};
-                Process netstat = Runtime.getRuntime().exec(cmd);
-                BufferedReader inStream = new BufferedReader(new InputStreamReader(netstat.getInputStream()));
-                List<String> lines = inStream.lines().collect(Collectors.toList());
-                for (String line : lines) {
-                    if (Pattern.matches(regex, line)) {
-                        return true;
-                    }
-                }
-                return false;
-            } else return false;
-        } catch (IOException e) {
-            logger.error("Runtime exec error.", e);
-            return false;
-        }
+                              @RequestParam("port") Integer port) {
+        return SocketProbe.isListening(host, transport, port);
     }
 
     @RequestMapping(value = "/sessions/{id}", method = RequestMethod.GET)
