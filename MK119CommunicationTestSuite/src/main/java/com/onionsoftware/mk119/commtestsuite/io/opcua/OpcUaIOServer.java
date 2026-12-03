@@ -23,6 +23,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.uint;
@@ -102,6 +103,15 @@ public class OpcUaIOServer extends IOServer {
     private volatile CtsTransport transport;
     private volatile CtsNamespace namespace;
     private volatile boolean started;
+    /**
+     * 시동(startMilo)이 끝났다(성공이든 실패든). 정지는 이것을 기다린다. 시동 중에 스레드를 interrupt 하면
+     * Milo 의 bind 가 Netty 의 sync() 에서만 빠져나오고 바인딩은 공용 이벤트 루프에서 끝나, 아무도 닫지 않는
+     * 리스닝 소켓이 앱을 다시 띄울 때까지 남았다(그 장비를 다시 켜면 Address already in use).
+     */
+    private final CountDownLatch startupDone = new CountDownLatch(1);
+    private volatile boolean stopRequested;
+    /** 시동·정지를 기다리는 최대 시간. 인증서 생성(~1초)과 Milo 시동(최대 10초)을 덮는다 */
+    static final long STARTUP_WAIT_MS = 15_000;
 
     public OpcUaIOServer(Device device, OpcUaRuntime runtime, SimulationService simulationService) {
         super(device);
@@ -112,9 +122,13 @@ public class OpcUaIOServer extends IOServer {
     @Override
     public void run() {
         try {
-            startMilo();
+            try {
+                if (!stopRequested) startMilo();
+            } finally {
+                startupDone.countDown();
+            }
             synchronized (this) {
-                while (!isInterrupted()) {
+                while (!isInterrupted() && !stopRequested) {
                     wait();
                 }
             }
@@ -302,13 +316,44 @@ public class OpcUaIOServer extends IOServer {
     }
 
     /**
-     * 멈춘다. 포트를 바로 비워야 같은 장비를 곧바로 다시 띄울 때(설정 저장) 새 서버가 bind 할 수 있다.
-     * 그래서 Milo 를 여기서 먼저 내리고 스레드를 깨운다.
+     * 멈춘다. 요청한 쪽(화면·REST)과 동기다 — 돌아오면 포트가 비어 있고 인증서 폴더도 더는 쓰이지 않는다.
+     * 그래야 같은 장비를 곧바로 다시 띄울 때(설정 저장·켜고 끄기) 새 서버가 bind 할 수 있고, 삭제가 인증서 폴더를 지울 수 있다.
+     * <ol>
+     *   <li>시동 중이면 끝날 때까지 기다린다. 시동 중에 interrupt 하지 않는다(위 startupDone 참고)</li>
+     *   <li>Milo 를 내리고 스레드를 깨운 뒤 스레드가 끝나기를 기다린다</li>
+     * </ol>
      */
     @Override
     public void stopServer() {
+        stopRequested = true;
+        boolean other = Thread.currentThread() != this && getState() != State.NEW;
+        if (other) awaitStartup();
         shutdownMilo();
         super.stopServer();
+        if (other) {
+            try {
+                join(STARTUP_WAIT_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** 띄우는 쪽(IOServerInstances)이 부른다. 돌아오면 포트가 열렸거나 bind error 가 정해져 있다 */
+    @Override
+    public void awaitStarted() {
+        if (Thread.currentThread() != this && getState() != State.NEW) awaitStartup();
+    }
+
+    private void awaitStartup() {
+        try {
+            if (!startupDone.await(STARTUP_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                LoggerFactory.getLogger("io").warn("OPC UA server for device {} is still starting after {} ms.",
+                        getDevice().getName(), STARTUP_WAIT_MS);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     // ── IOServer 의 전송 계층 자리(§3.2) ───────────────────────────────

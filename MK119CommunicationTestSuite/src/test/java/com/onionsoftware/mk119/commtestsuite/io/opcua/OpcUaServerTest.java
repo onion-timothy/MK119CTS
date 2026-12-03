@@ -365,6 +365,40 @@ class OpcUaServerTest {
         }
     }
 
+    /**
+     * 시동 중에 멈춰도 리스닝 소켓이 남지 않는다. 예전에는 시동 중 interrupt 가 Milo bind 의 Netty sync() 만 깨워
+     * 바인딩된 소켓이 고아로 남았고, 그 포트로 다시 띄우면 Address already in use 였다.
+     * 정지는 요청과 동기다 — stopServer 가 돌아오면 포트가 비어 있다.
+     */
+    @Test
+    void stopDuringStartupLeavesNoListener() throws Exception {
+        int port = PORT + 4;
+        for (int i = 0; i < 5; i++) {
+            Device d = new Device();
+            d.setId(200 + i);
+            d.setName("RACE-" + i);
+            d.setHost("127.0.0.1");
+            d.setPort(port);
+            d.setProtocol(Protocol.OPC_UA);
+            d.setTransport(Transport.TCP);
+            d.setEnabled(1);
+            d.setCommunicationSettings(new HashMap<>());
+            OpcUaIOServer srv = new OpcUaIOServer(d, runtime, null);
+            srv.setTaskScheduler(scheduler);
+            srv.setServerData(new OpcUaData(OpcUaIOServer.historySizeOf(d)));
+            srv.start();
+            srv.stopServer();
+            assertFalse(srv.isAlive(), "정지가 돌아오면 스레드도 끝났다 (" + i + ")");
+            try (java.net.ServerSocket probe = new java.net.ServerSocket()) {
+                probe.bind(new InetSocketAddress("127.0.0.1", port));
+            } catch (java.net.BindException e) {
+                fail("시동 중에 멈춘 서버의 소켓이 포트 " + port + " 를 잡고 있다 (" + i + ")");
+            }
+        }
+        OpcUaIOServer again = start(210, "AGAIN", port, new HashMap<>(), Collections.emptyList());
+        again.stopServer();
+    }
+
     @Test
     void maxSessionsLimitsSessions() throws Exception {
         Map<Object, Object> settings = new HashMap<>();

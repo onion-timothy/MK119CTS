@@ -254,3 +254,49 @@ def run(ctx):
         for d in (gw, mb, ua, sec, usr):
             if d:
                 cts.delete_device_tree(d)
+    check_stop_during_startup(ctx)
+
+
+def _listening(port):
+    """이 머신에서 그 TCP 포트를 누가 잡고 있는가(바인딩해 보아 판정한다)"""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(('0.0.0.0', port))
+        return False
+    except OSError:
+        return True
+    finally:
+        s.close()
+
+
+def check_stop_during_startup(ctx):
+    """
+    시동 중에 멈춰도 포트·인증서 폴더가 남지 않는다. 시동과 정지는 요청과 동기다.
+    예전에는 만들자마자 지우거나 켜자마자 끄면 리스닝 소켓이 앱을 다시 띄울 때까지 남았고(다시 켜면 Address already in use),
+    보안 장비는 인증서를 만드는 중에 폴더가 지워져 NoSuchFileException ERROR 가 났다.
+    """
+    import os
+    pki = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'MK119CommunicationTestSuite', 'pki', 'opcua')
+    port = cts.PORT_BASE + 19
+    base = {'endpointPath': '/cts', 'maxSessions': '10', 'historySize': '10'}
+    for label, settings in (('보안 없음', dict(base)), ('Basic256Sha256 Sign', dict(base, securityPolicy='Basic256Sha256_Sign'))):
+        ctx.given('OPC UA 장비(%s)를 만들자마자 지운다' % label)
+        d = cts.ok('/device/addDevice', 'PUT', cts.device_body(cts.PREFIX + 's28race', port, protocol='OPC_UA', settings=settings))
+        st, _ = cts.api('/device/deleteDevice/%d' % d['id'], 'DELETE')
+        left = os.path.isdir(os.path.join(pki, str(d['id'])))
+        ctx.check(st == 200 and not _listening(port) and not left,
+                  '삭제가 돌아오면 포트가 비어 있고 인증서 폴더도 없다', (st, _listening(port), left))
+
+    ctx.given('꺼진 OPC UA 장비를 켜자마자 끄고, 다시 켠다')
+    d = cts.ok('/device/addDevice', 'PUT', cts.device_body(cts.PREFIX + 's28toggle', port, protocol='OPC_UA',
+                                                           settings=dict(base), enabled=0))
+    try:
+        cts.ok('/device/setEnabled/%d/1' % d['id'], 'POST')
+        cts.ok('/device/setEnabled/%d/0' % d['id'], 'POST')
+        off = _listening(port)
+        cts.ok('/device/setEnabled/%d/1' % d['id'], 'POST')
+        on = port_open(port)
+        ctx.check(not off and on, '끈 직후 포트가 비고, 다시 켜면 요청이 돌아올 때 이미 열려 있다', (off, on))
+    finally:
+        cts.delete_device_tree(d['id'])
+    ctx.check(not _listening(port), '지우면 포트가 빈다', port)

@@ -46,6 +46,8 @@ public class IOServerInstances {
         }
         ioServer.start();
         servers.put(device.getId(), ioServer);
+        // OPC UA 는 포트가 열릴 때까지(또는 bind error 가 정해질 때까지) 기다린다 — 요청과 동기
+        ioServer.awaitStarted();
         // OPC UA 게이트웨이의 하위 장비면 새 서버에 변경 리스너를 붙인다(SourceTimestamp·이력)
         if (opcUaRuntime != null) opcUaRuntime.onServerStarted(ioServer);
     }

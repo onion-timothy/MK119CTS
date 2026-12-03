@@ -131,6 +131,8 @@ public class DeviceService {
         // 게이트웨이 자신이면 그 하위 장비 행을 지운다. 하위 장비로서의 행은 남긴다(외래키 없음)
         gatewayMemberRepository.deleteByGatewayId(id);
         stopDevice(id);
+        // 인증서 폴더는 서버가 멈춘 뒤에 지운다(stopDevice 의 정지가 커밋 뒤로 미뤄지면 이것도 그 뒤에 돈다)
+        AfterCommit.run(() -> opcUaRuntime.deleteCertificates(id));
         errorService.deleteErrorsByDeviceId(id);
         simulationService.deleteSimulationByDeviceId(id);
         // Action 이 하나도 안 남은 Plan 은 사라지므로 그 스케줄을 내린다. Action 만 줄어든 Plan 은

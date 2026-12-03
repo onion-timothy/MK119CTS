@@ -440,6 +440,13 @@ public class IOServer extends Thread {
         this.interrupt();
     }
 
+    /**
+     * 시동이 끝날 때까지 기다린다. Netty 장비는 기다리지 않는다(장비마다 이벤트 루프를 갖고 있어 멈출 때 소켓도 함께 닫힌다).
+     * OPC UA 는 공용 이벤트 루프라 시동과 정지를 요청과 동기로 맞춘다(OpcUaIOServer).
+     */
+    public void awaitStarted() {
+    }
+
     // ── ServerData 리스너 인프라 ──
 
     /**

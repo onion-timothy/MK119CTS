@@ -191,7 +191,16 @@ public class OpcUaRuntime {
      */
     public void onDeviceDeleted(int deviceId) {
         deleted.add(deviceId);
-        // 그 장비의 인증서·신뢰 목록(§11). 장비 id 는 다시 쓰이지 않으므로 남겨 둘 까닭이 없다
+        if (!gatewaysOf(deviceId).isEmpty()) {
+            LoggerFactory.getLogger("io").info("Device {} was deleted. Its nodes on OPC UA gateway(s) now report Bad_ConfigurationError.", deviceId);
+        }
+    }
+
+    /**
+     * 지운 장비의 인증서·신뢰 목록(§11)을 지운다. 장비 id 는 다시 쓰이지 않으므로 남겨 둘 까닭이 없다.
+     * 장비를 멈춘 뒤에 부른다 — 시동 중인 서버가 그 폴더에 키 저장소를 쓰는 동안 지우면 시동이 NoSuchFileException 으로 실패했다.
+     */
+    public void deleteCertificates(int deviceId) {
         java.nio.file.Path dir = pkiRoot.resolve(String.valueOf(deviceId));
         if (java.nio.file.Files.isDirectory(dir)) {
             try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(dir)) {
@@ -199,9 +208,6 @@ public class OpcUaRuntime {
             } catch (java.io.IOException e) {
                 LoggerFactory.getLogger("io").warn("Could not delete OPC UA certificates of device {} ({}).", deviceId, dir, e);
             }
-        }
-        if (!gatewaysOf(deviceId).isEmpty()) {
-            LoggerFactory.getLogger("io").info("Device {} was deleted. Its nodes on OPC UA gateway(s) now report Bad_ConfigurationError.", deviceId);
         }
     }
 
