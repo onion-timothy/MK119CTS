@@ -66,6 +66,13 @@ def run(ctx):
         ctx.check(shown is True, '창이 열리고 Sequence values 칸과 Reset 단추가 보인다', shown)
         saved = cts.ok('/simulation/simulations/%d' % did)[0]['policies'][0]['value']
         ctx.check(saved == [41, 42], '저장된 목록이 [41, 42] 다', saved)
+
+        # 즉시 편집도 편집기와 같은 검사를 거친다. UI16 에 담기지 않는 값은 거절하고 저장하지 않는다
+        st, body = cts.api('/simulation/updateSequenceValues/%d' % sid, 'POST', {'values': [1, 70000]})
+        ctx.given('UI16AB SEQUENCE 의 목록을 [1, 70000] 으로 즉시 편집한다(70000 은 UI16 에 담기지 않는다)')
+        saved = cts.ok('/simulation/simulations/%d' % did)[0]['policies'][0]['value']
+        ctx.check(st == 400 and saved == [41, 42],
+                  '400 으로 거절하고 목록은 [41, 42] 그대로다', (st, body, saved))
     finally:
         cts.delete_device_tree(did)
 
@@ -102,6 +109,14 @@ def run(ctx):
         ctx.check(all(900 <= v <= 910 for v in r if v is not None),
                   '4회 샘플이 모두 새 범위 900~910 안이다. 옛 범위 10~20 값은 나오지 않는다',
                   '%s (최소 %s, 최대 %s)' % (r, min(r), max(r)))
+
+        ctx.given('STATIC 값을 70000 으로, RANDOM 범위를 [900, 70000] 으로 즉시 편집한다(UI16AB 에 담기지 않는다)')
+        st1, b1 = cts.api('/simulation/updateStaticSimulationValue/%d/70000' % st_sim['id'], 'POST')
+        st2, b2 = cts.api('/simulation/updateSimulationRange/%d' % rd_sim['id'], 'POST', {'low': 900, 'high': 70000})
+        stored = {s_['name']: s_['policies'][0] for s_ in cts.ok('/simulation/simulations/%d' % did)}
+        ctx.check(st1 == 400 and st2 == 400 and stored['st']['value'] == 555 and stored['rd']['range'] == [900, 910],
+                  '둘 다 400 으로 거절하고(편집기와 같은 문구) 저장된 값은 555, [900, 910] 그대로다',
+                  (st1, b1, st2, b2, stored['st']['value'], stored['rd']['range']))
 
         high = cts.holding(did, 83)
         cts.ok('/simulation/resetAccumulation/%d' % ac_sim['id'], 'POST')

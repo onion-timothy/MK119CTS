@@ -1120,16 +1120,26 @@ public class ApiController {
     }
 
     @RequestMapping(value = "/simulation/updateStaticSimulationValue/{simulation_id}/{value}", method = RequestMethod.POST)
-    public String updateSimulation(@PathVariable Integer simulation_id, @PathVariable Double value) {
+    public ResponseEntity<String> updateSimulation(@PathVariable Integer simulation_id, @PathVariable Double value) {
         Simulation simulation = simulationService.selectSimulation(simulation_id);
-        if(simulation != null) {
-            List<SimulationPolicy> policies = simulation.getPolicies();
-            policies.get(0).setValue(value);
-            simulationService.updateSimulation(simulation);
-            return "success";
-        } else {
-            return "simulation id not found: " + simulation_id;
+        List<SimulationPolicy> policies = simulation.getPolicies();
+        if (policies == null || policies.isEmpty()) {
+            return new ResponseEntity<>("simulation has no policy", new HttpHeaders(), HttpStatus.BAD_REQUEST);
         }
+        policies.get(0).setValue(value);
+        String error = quickEditError(simulation);
+        if (error != null) return ResponseEntity.badRequest().body(error);
+        simulationService.updateSimulation(simulation);
+        return ResponseEntity.ok("success");
+    }
+
+    /**
+     * 즉시 값 편집(값·range·SEQUENCE 값)도 편집기와 같은 검사를 거친다 — 값이 Data type 에 담기는지 등.
+     * 불러온 엔터티는 detached 라 값을 얹고 저장하지 않아도 DB 에 흘러가지 않는다.
+     */
+    private String quickEditError(Simulation simulation) {
+        Device device = deviceService.getDevice(simulation.getDevice().getId());
+        return simulationTargetValidator.validate(device, simulation);
     }
 
     /**
@@ -1179,6 +1189,8 @@ public class ApiController {
         }
 
         p.setRange(Arrays.asList(low, high));
+        String error = quickEditError(simulation);
+        if (error != null) return ResponseEntity.badRequest().body(error);
         simulationService.updateSimulation(simulation);
         if (resetAccumulation) {
             simulationService.resetAccumulatedValue(simulation_id);
@@ -1234,6 +1246,8 @@ public class ApiController {
         }
 
         p.setValue(parsed);
+        String error = quickEditError(simulation);
+        if (error != null) return ResponseEntity.badRequest().body(error);
         simulationService.updateSimulation(simulation);
         // 배열이 바뀌면 길이/의미가 달라지므로 항상 첫 값부터 다시 시작한다
         simulationService.resetAccumulatedValue(simulation_id);

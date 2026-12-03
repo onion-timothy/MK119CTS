@@ -898,7 +898,9 @@
                     toastr.success('Simulation value updated successfully.');
                 },
                 error: function (request) {
-                    $err.text('Update failed: ' + request.status + ' ' + request.responseText).show();
+                    // 400 은 서버 검사 문구(값이 Data type 에 담기지 않음 등)라 그대로 보여 준다
+                    $err.text(request.status === 400 ? request.responseText
+                        : 'Update failed: ' + request.status + ' ' + request.responseText).show();
                 },
                 complete: function () {
                     $('#valSaveBtn').prop('disabled', false);
